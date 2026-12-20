@@ -970,6 +970,7 @@ int main()
     OPENAUTO_LOG(info) << "[nachmi-aa] media self-check " << (mediaOk ? "ok" : "FAILED");
     OPENAUTO_LOG(info) << "[nachmi-aa] audio catch-up self-check " << (LiveCatchUp::selfCheck() ? "ok" : "FAILED");
     OPENAUTO_LOG(info) << "[nachmi-aa] USB port rebind self-check " << (UsbHub::selfCheck() ? "ok" : "FAILED");
+    OPENAUTO_LOG(info) << "[nachmi-aa] USB sysfs list self-check " << (UsbHub::sysfsSelfCheck() ? "ok" : "FAILED");
     bool sendOk = false;  // a message after the session's end is refused, not a segfault (car 2026-11-10; aasdk Cryptor)
     try {
         aasdk::messenger::Cryptor ended(std::make_shared<aasdk::transport::SSLWrapper>());

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <poll.h>
 
 namespace sink = aap_protobuf::service::media::sink::message;
@@ -382,14 +383,15 @@ struct Decoder {
     // contiguous memory, of which there are about 34 MB (8 fitted on the car).
     static const unsigned kLibSpare = 5;
 
-    // the VPU read the stream's SPS: frame buffers for it (its minimum, plus the one on the screen and one spare)
+    // the VPU read the stream's SPS: frame buffers for it (its minimum, plus the one on the screen, the one being
+    // drawn and the two that may wait for the drawing thread: 7 at 1080p, 25.6 MB of the ~34 MB contiguous memory)
     static int onInitialInfo(ImxVpuDecoder *, ImxVpuDecInitialInfo *info, unsigned int, void *data)
     {
         Decoder *d = static_cast<Decoder *>(data);
         d->freeFramebuffers();
         imx_vpu_calc_framebuffer_sizes(info->color_format, info->frame_width, info->frame_height,
                                        info->framebuffer_alignment, info->interlacing, 0, &d->sizes);
-        unsigned count = info->min_num_required_framebuffers - kLibSpare + 2;
+        unsigned count = info->min_num_required_framebuffers - kLibSpare + 4;
         OPENAUTO_LOG(info) << "[VideoDisplay] stream " << info->frame_width << "x" << info->frame_height << ", "
                            << count << " frame buffers of " << d->sizes.total_size << " bytes, stride "
                            << d->sizes.y_stride << ", height " << d->sizes.aligned_frame_height;
@@ -534,7 +536,9 @@ QRect VideoDisplay::touchscreen()
     return touchInVideo() ? QRect(0, 0, kVideoWidth, kVideoHeight) : QRect(0, 0, width(), kHeight);
 }
 
-sink::VideoFrameRateType VideoDisplay::getVideoFPS() const { return sink::VIDEO_FPS_30; }
+// 60 fps (owner, 2026-12-20): a 1080p decode takes ~9.5 ms (car run 2026-12-16), well inside 16.7 ms. Smooth only
+// with the panel at 60 Hz (Developer settings, PanelRate); at the vendor's 49.65 Hz some frames are never shown.
+sink::VideoFrameRateType VideoDisplay::getVideoFPS() const { return sink::VIDEO_FPS_60; }
 sink::VideoCodecResolutionType VideoDisplay::getVideoResolution() const { return sink::VIDEO_1920x1080; }
 
 size_t VideoDisplay::getScreenDPI() const
@@ -560,92 +564,140 @@ void VideoDisplay::run()
     const bool noDraw = flag("NACHMI_AA_NODRAW") || noGl;
     bool place = up && std::getenv("NACHMI_AA_PLACE") && std::strcmp(std::getenv("NACHMI_AA_PLACE"), "1") == 0;
 
-    ImxVpuFramebuffer *shown = nullptr;  // on the screen now: back to the VPU once the next one is
-    std::vector<uint8_t> config;         // SPS/PPS, given to the VPU with the next frame
-    size_t decoded = 0, drawn = 0, errors = 0;
+    // Two threads (car 2026-12-20, 60 fps: only ~82 % of the decoded frames were shown): this one draws and talks to
+    // the compositor (touches), a second one decodes. One after the other, an 11 ms decode and a swap that waits for
+    // the compositor's next frame did not fit in 16.7 ms, so frames piled up and were skipped. Now the decoder hands
+    // its frames over in order (`ready`) and this thread draws one per pass, a swap being about one refresh. Up to
+    // kWaiting wait (car 17:48: ~14 % of the frames came in bursts under 8 ms and drawing only the newest skipped as
+    // many; the Maps re-centre looked choppy); more than that and the oldest is skipped, so the delay stays small.
+    // Frame buffers go back to the VPU only on the decoder's thread (`giveBack`), before its next decode.
+    std::mutex fm;
+    std::condition_variable fcv;
+    const size_t kWaiting = 2;              // at most one refresh more delay per frame waiting
+    std::deque<ImxVpuFramebuffer *> ready;  // decoded, not drawn yet, oldest first
+    std::vector<ImxVpuFramebuffer *> giveBack;
+    bool decoderDone = false;
+    std::atomic<size_t> drawn{ 0 };
+    size_t decoded = 0, skipped = 0, errors = 0;
     double decodeMs = 0;
 
-    for (;;) {
-        std::vector<uint8_t> frame;
-        bool more;
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            // touches come between frames too: look at the compositor at least every 10 ms
-            // (system_clock: a steady_clock wait needs pthread_cond_clockwait, glibc 2.30; the unit has 2.18)
-            wake_.wait_until(lock, std::chrono::system_clock::now() + std::chrono::milliseconds(10),
-                             [this] { return stopping_ || !queue_.empty(); });
-            if (stopping_)
-                break;
-            if (queue_.empty()) {
-                lock.unlock();
-                if (up)
-                    wl.pump();
+    std::thread decoder([&]() {
+        std::vector<uint8_t> config;  // SPS/PPS, given to the VPU with the next frame
+        for (;;) {
+            std::vector<uint8_t> frame;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+                if (stopping_)
+                    break;
+                frame = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            if (!up || noVpu)
+                continue;
+            {
+                std::lock_guard<std::mutex> lock(fm);
+                for (ImxVpuFramebuffer *fb : giveBack)
+                    imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, fb);
+                giveBack.clear();
+            }
+            if (decoded == 0)
+                OPENAUTO_LOG(info) << "[VideoDisplay] decoding " << frame.size() << " bytes, first NAL type "
+                                   << (frame.size() > 4 ? frame[4] & 0x1f : -1);
+            if (onlyParameterSets(frame)) {
+                config.insert(config.end(), frame.begin(), frame.end());
                 continue;
             }
-            frame = std::move(queue_.front());
-            queue_.pop_front();
-            more = !queue_.empty();
+            if (!config.empty()) {
+                frame.insert(frame.begin(), config.begin(), config.end());
+                config.clear();
+            }
+            ImxVpuEncodedFrame in{};
+            in.data = frame.data();
+            in.data_size = frame.size();
+            unsigned int output = 0;
+            auto t0 = std::chrono::steady_clock::now();
+            imx_vpu_dec_set_codec_data(dec.vpu, nullptr, 0);
+            ImxVpuDecReturnCodes r = imx_vpu_dec_decode(dec.vpu, &in, &output);
+            decodeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (r != IMX_VPU_DEC_RETURN_CODE_OK) {
+                if (errors++ < 10)
+                    OPENAUTO_LOG(error) << "[VideoDisplay] decode: " << imx_vpu_dec_error_string(r);
+                continue;
+            }
+            if (output & IMX_VPU_DEC_OUTPUT_CODE_VIDEO_PARAMS_CHANGED)
+                OPENAUTO_LOG(error) << "[VideoDisplay] stream parameters changed (not handled)";
+            if (!(output & IMX_VPU_DEC_OUTPUT_CODE_DECODED_FRAME_AVAILABLE))
+                continue;
+            ImxVpuRawFrame raw;
+            imx_vpu_dec_get_decoded_frame(dec.vpu, &raw);
+            if (decoded++ == 0)
+                OPENAUTO_LOG(info) << "[VideoDisplay] first frame decoded";
+            if (noDraw) {
+                imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, raw.framebuffer);
+            } else {
+                ImxVpuFramebuffer *old = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(fm);
+                    ready.push_back(raw.framebuffer);
+                    if (ready.size() > kWaiting) {  // the drawing is too far behind: the oldest waiting is skipped
+                        old = ready.front();
+                        ready.pop_front();
+                    }
+                }
+                fcv.notify_one();
+                if (old) {
+                    imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, old);
+                    skipped++;
+                }
+            }
+            if (decoded % 300 == 0)
+                OPENAUTO_LOG(info) << "[VideoDisplay] " << decoded << " decoded, " << drawn << " drawn, " << skipped
+                                   << " skipped, " << decodeMs / decoded << " ms per decode";
         }
-        if (!up)
-            continue;
-        wl.pump();
-        if (noVpu)
-            continue;
-        if (decoded == 0)
-            OPENAUTO_LOG(info) << "[VideoDisplay] decoding " << frame.size() << " bytes, first NAL type "
-                               << (frame.size() > 4 ? frame[4] & 0x1f : -1);
-        if (onlyParameterSets(frame)) {
-            config.insert(config.end(), frame.begin(), frame.end());
-            continue;
-        }
-        if (!config.empty()) {
-            frame.insert(frame.begin(), config.begin(), config.end());
-            config.clear();
-        }
+        std::lock_guard<std::mutex> lock(fm);
+        decoderDone = true;
+        fcv.notify_one();
+    });
 
-        ImxVpuEncodedFrame in{};
-        in.data = frame.data();
-        in.data_size = frame.size();
-        unsigned int output = 0;
-        auto t0 = std::chrono::steady_clock::now();
-        imx_vpu_dec_set_codec_data(dec.vpu, nullptr, 0);
-        ImxVpuDecReturnCodes r = imx_vpu_dec_decode(dec.vpu, &in, &output);
-        decodeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        if (r != IMX_VPU_DEC_RETURN_CODE_OK) {
-            if (errors++ < 10)
-                OPENAUTO_LOG(error) << "[VideoDisplay] decode: " << imx_vpu_dec_error_string(r);
-            continue;
-        }
-        if (output & IMX_VPU_DEC_OUTPUT_CODE_VIDEO_PARAMS_CHANGED)
-            OPENAUTO_LOG(error) << "[VideoDisplay] stream parameters changed (not handled)";
-        if (!(output & IMX_VPU_DEC_OUTPUT_CODE_DECODED_FRAME_AVAILABLE))
-            continue;
-        ImxVpuRawFrame raw;
-        imx_vpu_dec_get_decoded_frame(dec.vpu, &raw);
-        if (decoded++ == 0)
-            OPENAUTO_LOG(info) << "[VideoDisplay] first frame decoded";
-        if (more || noDraw) {  // behind: show only the newest
-            imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, raw.framebuffer);
-        } else {
-            uint8_t *virt = imx_vpu_dma_buffer_map(raw.framebuffer->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
-            gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(raw.framebuffer->dma_buffer),
-                    raw.framebuffer->y_stride, dec.sizes.aligned_frame_height);
-            imx_vpu_dma_buffer_unmap(raw.framebuffer->dma_buffer);
-            if (shown)
-                imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, shown);
-            shown = raw.framebuffer;
-            if (drawn++ == 0) {
-                OPENAUTO_LOG(info) << "[VideoDisplay] first frame on the screen";
-                if (place)
-                    wl.place();
+    ImxVpuFramebuffer *shown = nullptr;  // on the screen now: back to the VPU once the next one is
+    for (;;) {
+        ImxVpuFramebuffer *fb = nullptr;
+        {
+            std::unique_lock<std::mutex> lock(fm);
+            // touches come between frames too: look at the compositor at least every 10 ms
+            // (system_clock: a steady_clock wait needs pthread_cond_clockwait, glibc 2.30; the unit has 2.18)
+            fcv.wait_until(lock, std::chrono::system_clock::now() + std::chrono::milliseconds(10),
+                           [&] { return decoderDone || !ready.empty(); });
+            if (decoderDone)
+                break;
+            if (!ready.empty()) {
+                fb = ready.front();
+                ready.pop_front();
             }
         }
-        if (decoded % 300 == 0)
-            OPENAUTO_LOG(info) << "[VideoDisplay] " << decoded << " decoded, " << drawn << " drawn, "
-                               << decodeMs / decoded << " ms per decode";
+        if (up)
+            wl.pump();
+        if (!fb)
+            continue;
+        uint8_t *virt = imx_vpu_dma_buffer_map(fb->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
+        gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride, dec.sizes.aligned_frame_height);
+        imx_vpu_dma_buffer_unmap(fb->dma_buffer);
+        {
+            std::lock_guard<std::mutex> lock(fm);
+            if (shown)
+                giveBack.push_back(shown);
+        }
+        shown = fb;
+        if (drawn++ == 0) {
+            OPENAUTO_LOG(info) << "[VideoDisplay] first frame on the screen";
+            if (place)
+                wl.place();
+        }
     }
+    decoder.join();
 
-    OPENAUTO_LOG(info) << "[VideoDisplay] stop: " << decoded << " decoded, " << drawn << " drawn";
+    OPENAUTO_LOG(info) << "[VideoDisplay] stop: " << decoded << " decoded, " << drawn << " drawn, " << skipped << " skipped";
     gl.close();
     dec.close();
     wl.close();

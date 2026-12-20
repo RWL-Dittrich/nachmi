@@ -1,6 +1,6 @@
 # ADR-0009: Send climate orders like a physical key, allowed per order id and off by default
 
-- **Status:** Proposed (until the first write test on the car)
+- **Status:** Proposed (until the first write test on the car); "off by default" superseded by ADR-0020
 - **Date:** 2026-10-30
 - **Area:** backend
 - **Related:** ADR-0004 (Sensor Framework, writes still untested), `car-controls/climate-endpoints.md` §2.2,

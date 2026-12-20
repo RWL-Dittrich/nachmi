@@ -28,14 +28,17 @@ done
 check "$TMP/emu.log" "PARAM 86=01 54=01"
 check "$TMP/emu.log" "PARAM 77=01 54=01"
 # a car without the settings reset (539 = 0): the push 128, pressed and released
-raw 539 00; raw 664 07
-DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM=offscreen NACHMI_WRITES=128 NACHMI_STATE=$TMP/s.json \
+# and the automatic high beam key (120): a tap presses and releases it, the car toggles 626
+raw 539 00; raw 664 07; raw 626 00
+DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM=offscreen NACHMI_WRITES=128,120 NACHMI_STATE=$TMP/s.json \
     timeout 30 "$R/newhmi/build-host/nachmi-hmi" "$D/vehicle-probe.qml" >"$TMP/push.log" 2>&1 || true
 for want in "vehicle: tyre reset: push pressed (128=1) sent" \
-            "vehicle: tyre reset: push released (128=0) sent" "vehicle: tyre reset: the car answered"; do
+            "vehicle: tyre reset: push released (128=0) sent" "vehicle: tyre reset: the car answered" \
+            "vehicle: smartBeam=1 (write 120 pressed) sent" "vehicle: smartBeam: released (120=0) sent" "probe: smartBeam now 1 pending -1"; do
     check "$TMP/push.log" "$want"
 done
 # the probe resets twice in this run (at its start and at step 3): each a press and a release
 [ "$(grep '^ORDER 128' "$TMP/emu.log" | cut -d' ' -f3 | tr -d '\n')" = 1010 ] || { echo "ORDER 128: want 1 0 1 0"; ok=0; }
+[ "$(grep '^ORDER 120' "$TMP/emu.log" | cut -d' ' -f3 | tr -d '\n')" = 10 ] || { echo "ORDER 120: want 1 0"; ok=0; }
 [ "$(grep -c '^PARAM' "$TMP/emu.log")" = 2 ] || { echo "PARAM writes: $(grep -c '^PARAM' "$TMP/emu.log"), want 2"; ok=0; }
 if [ $ok = 1 ]; then echo "vehicle-check: OK"; else echo "vehicle-check: FAIL"; grep "^PARAM\|^ORDER" "$TMP/emu.log"; grep "probe:\|vehicle:\|qml" "$TMP/hmi.log" "$TMP/push.log"; exit 1; fi

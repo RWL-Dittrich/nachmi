@@ -100,8 +100,16 @@ int main(int argc, char **argv)
     // Car values (keys as in main.qml) and orders (ADR-0009).
     QQmlPropertyMap carData;
     SensorReader sensors(&carData);
-    CarOrders orders(sensors, qgetenv("NACHMI_WRITES"));
-    VehicleSettings vehicle(sensors, qgetenv("NACHMI_WRITES"));  // Car settings, and the units in System settings
+    // Car writes (ADR-0020): NACHMI_WRITES lists the ids, "all" or "none"; unset or empty: the ids the owner's car
+    // has used since 2026-12-16, plus 120 (automatic high beam, 2026-12-20) (not in the headless logger, which never writes). CarOrders and VehicleSettings
+    // each still accept only the ids they know.
+    QByteArray writes = qgetenv("NACHMI_WRITES");
+    if (writes.isEmpty() && !qEnvironmentVariableIsSet("NACHMI_HEADLESS"))
+        writes = "120,253,254,257,258,259,260,261,262,265,266,270,278,279,280,54,69,62,61,66,64,65,67,68,60,63,53,87,163,162,86,72,78,168,167,82,80,49,50,52,215,216,70,71,74,75,85,77,218,219,220,130,128";
+    else if (writes == "none")
+        writes.clear();
+    CarOrders orders(sensors, writes);
+    VehicleSettings vehicle(sensors, writes);  // Car settings, and the units in System settings
     sensors.addSlowIds(vehicle.ids());  // settings: once a second, and at once after a write
     ReverseCamera camera;  // the reverse camera's page (main.qml) over parkaid's picture
     sensors.addIds(ReverseCamera::ids());

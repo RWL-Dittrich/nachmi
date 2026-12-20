@@ -28,6 +28,8 @@ Item {
     }
     // a setting shows when the car has it and, for a duration or level, while its switch is on
     function present(it) {
+        if (it.push)  // a key (automatic high beam): no presence id; shown when it may be sent or the car gives its state
+            return vehicle.revision >= 0 && (vehicle.canWrite(it.key) || vehicle.raw(it.read) === 0 || vehicle.raw(it.read) === 1)
         if (vehicle.revision < 0 || vehicle.raw(it.presence) !== 1)
             return false
         if (it.parent === "")

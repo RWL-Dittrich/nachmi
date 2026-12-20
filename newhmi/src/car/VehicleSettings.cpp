@@ -20,6 +20,7 @@ struct Setting {
     bool with54;
     const char *parent;   // shown only while that switch is on
     bool inverted;        // the car's byte means the opposite of our switch (kept under kInverted + read id)
+    bool push;            // a key, not a BSI setting: a tap is a press and a release of the write id (no 54)
 };
 
 // notes/car-settings.md tables (write, read, presence ids).
@@ -42,6 +43,11 @@ static const Setting kSettings[] = {
       "#3fd17a|#22c3a6|#2a9dff|#7a6cff|#ffd23f|#ff9147|#ff4d5e|#ff6fc2", 0, 7, true, "" },
     { "ambientAnim", "Lighting", "Interior", "Animation", "0 = none", 162, 666, 551, Level, "", 0, 15, true, "" },
     { "rearLights", "Lighting", "Headlights", "Adaptive rear lights", "", 87, 611, 554, Switch, "", 0, 1, true, "" },
+    // Automatic high beam (DriveApplication CSbmPushLedLogic, notes/car-settings.md "Smart beam"): the vendor's
+    // function key, pressed and released like a physical key (120 ENT_PUSH_CAFR = 1, then 0); the car toggles it
+    // and 626 SORTIE_PUSH_CAFR shows the state (0/1). The vendor shows it only by a coding we cannot read (param 25):
+    // here it shows when 120 is writable or 626 has a state. shortcut: 1 = on is inferred; check it on the car.
+    { "smartBeam", "Lighting", "Headlights", "Automatic high beam", "", 120, 626, 0, Switch, "", 0, 1, false, "", false, true },
     // the vendor labels it "do not fold the mirrors when locking" (owner, 2026-11-02): car 1 = no folding
     { "mirrors", "Locking", "When locking", "Fold mirrors when locking", "", 86, 610, 553, Switch, "", 0, 1, true, "", true },
     { "cabinUnlock", "Locking", "Unlocking", "Unlock driver's door only", "First press of the key", 58, 582, 532, Switch, "", 0, 1, true, "" },
@@ -140,7 +146,7 @@ QList<int> VehicleSettings::ids() const
     for (const Setting &s : kSettings) {
         if (s.read && !l.contains(s.read))
             l << s.read;
-        if (!l.contains(s.presence))
+        if (s.presence && !l.contains(s.presence))
             l << s.presence;
     }
     return l;
@@ -163,6 +169,7 @@ QVariantList VehicleSettings::items() const
         m["parent"] = s.parent;
         m["read"] = readId(s);
         m["presence"] = s.presence;
+        m["push"] = s.push;
         l << m;
     }
     return l;
@@ -243,7 +250,9 @@ void VehicleSettings::write(const QString &key, int value)
     ++rev;
     emit valuesChanged();
     QList<VSignal> records;
-    records << VSignal{ s->write, 0, QByteArray(1, char(carByte(*s, value))) };
+    // a key: the press (the release follows when the press is through); a tap that asks for the state the car
+    // already has still presses, as the vendor's key would: the car's answer decides
+    records << VSignal{ s->write, 0, QByteArray(1, char(s->push ? 1 : carByte(*s, value))) };
     if (s->with54)
         records << VSignal{ kParam, 0, QByteArray(1, char(1)) };
     QDBusMessage call = QDBusMessage::createMethodCall(QString(), "/com/contiautomotive/sensorserver",
@@ -253,8 +262,10 @@ void VehicleSettings::write(const QString &key, int value)
     QDBusPendingCallWatcher *w = new QDBusPendingCallWatcher(QDBusConnection(kSensorPeer).asyncCall(call, 1000), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, s, key, value]() {
         w->deleteLater();
-        log(QString("%1=%2 (write %3%4) %5").arg(key).arg(value).arg(s->write).arg(s->with54 ? " + 54" : "")
+        log(QString("%1=%2 (write %3%4) %5").arg(key).arg(value).arg(s->write).arg(s->with54 ? " + 54" : s->push ? " pressed" : "")
             .arg(w->isError() ? "failed: " + w->error().message() : "sent"));
+        if (s->push)  // released 150 ms after the press, a short finger tap (also after a failed press: never left held)
+            QTimer::singleShot(150, this, [this, s]() { sendSignals({ qMakePair(s->write, 0) }, QString("%1: released").arg(s->key)); });
         reader.pollNow();
         if (w->isError() || !s->read) {
             pendingValue.remove(key);

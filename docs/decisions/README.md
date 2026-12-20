@@ -24,3 +24,4 @@ Never edit an accepted decision's substance; write a new ADR and mark the old on
 | [0017](0017-early-start-gate-and-drop-ins.md) | Start our HMI at boot instead of the vendor HMI, through a boot flag and drop-ins on the vendor units | Proposed | infra |
 | [0018](0018-no-car-identifiers-in-source.md) | No values that identify the car or a phone in the source; the HMI reads them on the unit | Accepted | frontend |
 | [0019](0019-open-sysroot-for-the-unit-build.md) | Build the unit's HMI against an open sysroot and our own IVI protocol code | Proposed | pipelines |
+| [0020](0020-car-writes-on-by-default.md) | Allow the owner's car writes by default in the build; `none` turns them off | Accepted | backend |

@@ -238,8 +238,9 @@ for f in dropbear sftp-server; do [ -f "$W/$f" ] && chmod 755 "$W/$f"; done
 # settings (as nachmi.cmd reads them from the stick)
 flag() { tr -d ' \r\n' 2>/dev/null <"$CONF/$1"; }
 WRITES=$(flag writes)
-case "$WRITES" in all) ;; *[!0-9,]*) log "conf/writes ignored: '$WRITES'"; WRITES= ;; esac
-log "car writes allowed for: ${WRITES:-none}"
+# ADR-0020: no file or an empty one: the HMI's default ids; anything but ids, "all" or "none" counts as none
+case "$WRITES" in all|none) ;; *[!0-9,]*) log "conf/writes ignored: '$WRITES'"; WRITES=none ;; esac
+log "car writes allowed for: ${WRITES:-the HMI's default}"
 TOUCH=$(flag touch)
 [ -f "$CONF/media" ] && export NACHMI_MEDIA=1
 [ -f "$CONF/opaque" ] && export NACHMI_OPAQUE=1

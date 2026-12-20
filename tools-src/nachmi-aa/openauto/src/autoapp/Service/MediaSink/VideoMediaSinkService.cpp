@@ -114,7 +114,10 @@ namespace f1x {
 
             aap_protobuf::service::media::shared::message::Config response;
             response.set_status(status);
-            response.set_max_unacked(1);
+            // nachmi (owner, 2026-12-20): 4 frames in flight, not 1. With 1 the phone sent a frame and waited for our
+            // ack, a round trip over the wireless dongle: a third of the gaps were over 42 ms (car run 17:33, slow map
+            // pans choppy). Acks go out on arrival, before decoding; VideoDisplay draws only the newest if behind.
+            response.set_max_unacked(4);
             response.add_configuration_indices(0);
 
             auto promise = aasdk::channel::SendPromise::defer(strand_);

@@ -111,9 +111,9 @@ button, crash, or stick pulled. Logs: `NACHMI-logs/<run start>-<copy>/` on the s
 
 - systemd unit with watchdog/restart and the install layout under `/usr/bin/ovip/` (ADR-0001, ADR-0007); until
   then `nachmi.cmd` starts it.
-- Car writes are untested on the car (ADR-0009): the climate buttons send orders only for ids listed in
-  `NACHMI_WRITES` (`nachmi/writes` on the stick); OFF, the Seats sheet, pre-conditioning and settings have no
-  order yet.
+- Car writes (ADR-0009, ADR-0020): the buttons and settings send only for the ids in `NACHMI_WRITES`
+  (`nachmi/writes` on the stick, `conf/writes` on the unit; `none` turns them all off). Without it, the build's
+  default list in `main.cpp` is used: the ids the owner's car has used since 2026-12-16.
 - Direct touch (ADR-0010) is untested on the car: `main.cpp` reads `/dev/input/handwriting0` (evdev plugin) to
   skip the touch driver's 9-frame hold and drops the compositor's copy; `nachmi/touch` = `wayland` turns it off.
 - Reversing camera over our HMI: parkaid keeps running, but its picture with SurfaceManager stopped is untested.

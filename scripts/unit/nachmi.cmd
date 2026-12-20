@@ -3,7 +3,8 @@
 # then give the screen back to the vendor HMI.
 #
 # Needs on the stick:  nachmi/hmi/nachmi-hmi  nachmi/hmi/qml/   (copy of newhmi/build/, made by newhmi/build.sh)
-# Optional:            nachmi/writes - order ids our buttons may send to the car, e.g. "262" or "all" (ADR-0009).
+# Optional:            nachmi/writes - order ids our buttons may send to the car, e.g. "262", "all" or "none"; without
+#                      it the HMI's default ids (ADR-0020).
 #                      Without the file nothing is sent: every button only logs "not sent".
 #                      nachmi/touch - "wayland": use the compositor's (9 frames late) touch instead of reading the
 #                      panel directly (notes/touch-latency.md, ADR-0010). Only if direct touch misbehaves.
@@ -149,10 +150,11 @@ rm -rf "$W"; mkdir -p "$W"
 cp -r "$M/nachmi/hmi/." "$W/" || abort "copy to $W failed"
 # the stick (FAT) has no executable bit: everything we run from the HMI folder (dev1: dropbear stayed "missing")
 chmod 755 "$W/nachmi-hmi"; [ -f "$W/dropbear" ] && chmod 755 "$W/dropbear"; [ -f "$W/sftp-server" ] && chmod 755 "$W/sftp-server"
-# Car writes (ADR-0009): digits and commas, or "all"; anything else counts as none.
+# Car writes (ADR-0020): digits and commas, "all" or "none"; no file or an empty one: the HMI's default ids;
+# anything else counts as none.
 WRITES=$(tr -d ' \r\n' 2>/dev/null <"$M/nachmi/writes")
-case "$WRITES" in all) ;; *[!0-9,]*) echo "nachmi/writes ignored: '$WRITES'"; WRITES= ;; esac
-echo "car writes allowed for: ${WRITES:-none}"
+case "$WRITES" in all|none) ;; *[!0-9,]*) echo "nachmi/writes ignored: '$WRITES'"; WRITES=none ;; esac
+echo "car writes allowed for: ${WRITES:-the HMI's default}"
 # Touch (ADR-0010): direct from the panel unless nachmi/touch says "wayland".
 TOUCH=$(tr -d ' \r\n' 2>/dev/null <"$M/nachmi/touch")
 echo "touch: ${TOUCH:-direct}"

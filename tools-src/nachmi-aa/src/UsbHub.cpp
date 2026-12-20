@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
+#include <dirent.h>
+#include <iterator>
+#include <sys/stat.h>
 #include <fstream>
 #include <unistd.h>
 #include <thread>
@@ -41,6 +44,8 @@ void UsbHub::start(Promise::Pointer promise)
             &UsbHub::onHotplug, this, &handle_);
         registered_ = r == 0;
         OPENAUTO_LOG(info) << "[nachmi-aa] USB hotplug: registered";
+        if (!sysfsTimer_)
+            watchSysfs();
         if (!registered_)
             OPENAUTO_LOG(error) << "[nachmi-aa] USB: hotplug not registered: " << libusb_error_name(r);
     });
@@ -70,9 +75,9 @@ void UsbHub::cancel()
 }
 
 // libusb's event thread (or inside register, for ENUMERATE): only hand over, the work runs on the strand
-int UsbHub::onHotplug(libusb_context *, libusb_device *device, libusb_hotplug_event event, void *hub)
+int UsbHub::onHotplug(libusb_context *, libusb_device *device, libusb_hotplug_event event, void *hub_)
 {
-    auto self = static_cast<UsbHub *>(hub)->shared_from_this();
+    auto self = static_cast<UsbHub *>(hub_)->shared_from_this();
     libusb_ref_device(device);
     const bool in = event == LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED;
     libusb_device_descriptor d{};
@@ -80,6 +85,15 @@ int UsbHub::onHotplug(libusb_context *, libusb_device *device, libusb_hotplug_ev
     char id[10];
     std::snprintf(id, sizeof id, "%04x:%04x", d.idVendor, d.idProduct);
     OPENAUTO_LOG(info) << "[nachmi-aa] USB hotplug: " << id << (in ? " in" : " out") << " (from libusb, before the strand)";
+    const std::string sys = sysName(device);
+    if (!sys.empty()) {
+        auto hub = static_cast<UsbHub *>(hub_);
+        std::lock_guard<std::mutex> lock(hub->reportedMutex_);
+        if (in)
+            hub->reported_.insert(sys);
+        else
+            hub->reported_.erase(sys);
+    }
     self->strand_.post([self, device, in]() {
         if (in)
             self->arrived(device, false);
@@ -88,6 +102,83 @@ int UsbHub::onHotplug(libusb_context *, libusb_device *device, libusb_hotplug_ev
         libusb_unref_device(device);
     });
     return 0;
+}
+
+std::string UsbHub::sysName(libusb_device *device)
+{
+    uint8_t ports[8];
+    const int n = libusb_get_port_numbers(device, ports, sizeof ports);
+    if (n <= 0)
+        return "";
+    std::string s = std::to_string(libusb_get_bus_number(device)) + "-";
+    for (int i = 0; i < n; i++)
+        s += (i ? "." : "") + std::to_string(ports[i]);
+    return s;
+}
+
+std::set<std::string> UsbHub::kernelDevices(const std::string &dir)
+{
+    std::set<std::string> l;
+    if (DIR *d = opendir(dir.c_str())) {
+        while (dirent *e = readdir(d)) {
+            const std::string s = e->d_name;  // devices: <bus>-<port>[.<port>...]; root hubs usbN, interfaces have ':'
+            const size_t dash = s.find('-');
+            if (dash != std::string::npos && dash > 0 && dash + 1 < s.size()
+                && s.find_first_not_of("0123456789.-") == std::string::npos)
+                l.insert(s);
+        }
+        closedir(d);
+    }
+    return l;
+}
+
+bool UsbHub::sysfsSelfCheck()
+{
+    char dir[] = "/tmp/nachmi-aa-sysfs-XXXXXX";
+    if (!mkdtemp(dir))
+        return false;
+    const std::string d = dir;
+    for (const char *n : { "1-1", "usb1", "1-1:1.0", "2-1.3", "2-1.3:1.2" })
+        mkdir((d + "/" + n).c_str(), 0700);
+    const bool ok = kernelDevices(d) == std::set<std::string>{ "1-1", "2-1.3" };
+    for (const char *n : { "1-1", "usb1", "1-1:1.0", "2-1.3", "2-1.3:1.2" })
+        rmdir((d + "/" + n).c_str());
+    rmdir(dir);
+    return ok;
+}
+
+// On the strand, every kSysfsSeconds for the life of the process; does something only while we wait for a phone.
+void UsbHub::watchSysfs()
+{
+    sysfsTimer_ = std::make_shared<boost::asio::deadline_timer>(io_, boost::posix_time::seconds(kSysfsSeconds));
+    sysfsTimer_->async_wait(strand_.wrap([this, self = shared_from_this()](const boost::system::error_code &ec) {
+        if (ec)
+            return;
+        std::set<std::string> missing;
+        if (promise_) {
+            const char *dir = std::getenv("NACHMI_AA_SYSFS");
+            const std::set<std::string> kernel = kernelDevices(dir ? dir : "/sys/bus/usb/devices");
+            std::lock_guard<std::mutex> lock(reportedMutex_);
+            std::set_difference(kernel.begin(), kernel.end(), reported_.begin(), reported_.end(),
+                                std::inserter(missing, missing.end()));
+        }
+        for (const std::string &s : missing) {
+            if (!unreported_.count(s))
+                continue;
+            if (!stuckExit_) {
+                OPENAUTO_LOG(info) << "[nachmi-aa] USB " << s << ": in the kernel, not reported by libusb (no exit: "
+                                   << "NACHMI_AA_STUCK_EXIT not 1)";
+                break;
+            }
+            OPENAUTO_LOG(info) << "[nachmi-aa] USB " << s << ": in the kernel for " << kSysfsSeconds
+                               << " s, not reported by libusb: exiting (4), run.sh starts nachmi-aa again";
+            boost::log::core::get()->flush();
+            std::fflush(nullptr);
+            std::_Exit(4);  // no session runs (we were waiting): nothing to close but what the kernel closes
+        }
+        unreported_ = missing;
+        watchSysfs();
+    }));
 }
 
 std::string UsbHub::name(libusb_device *device)

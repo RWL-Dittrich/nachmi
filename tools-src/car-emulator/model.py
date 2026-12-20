@@ -159,6 +159,7 @@ def step_fan(state, delta):
 
 
 REACTIONS = {
+    120: lambda s: s.__setitem__(626, bytes([1 - min(1, u(s, 626))])),  # automatic high beam key: toggles its state
     128: lambda s: s.__setitem__(664, b"\x04"),  # the tyre reset push: learning (a guess, not seen on the car)
     253: lambda s: s.__setitem__(645, bytes([min(22, u(s, 645) + 1)])),
     254: lambda s: s.__setitem__(645, bytes([max(0, u(s, 645) - 1)])),

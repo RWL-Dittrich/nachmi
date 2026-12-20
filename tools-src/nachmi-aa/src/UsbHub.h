@@ -13,6 +13,11 @@
 // the unit. So: kDeafSeconds after an accessory-mode request, with the asked device gone and no device arrived since,
 // the port's host driver is unbound and bound again (rebindPort), once per wait for a phone. Not tried on the car:
 // whether that wakes the port.
+// Quiet libusb (car 2026-12-20 17:09 and 17:40, runs 2367 and 2374): after its first devices libusb reported nothing
+// more, not the dongle the kernel saw come three times, so no Android Auto that boot; the next boot was fine. Cause
+// unknown. So while we wait for a phone, every kSysfsSeconds the kernel's devices (/sys/bus/usb/devices, NACHMI_AA_SYSFS)
+// are compared with those libusb reported; one unreported in two checks in a row ends nachmi-aa with exit code 4 (with
+// NACHMI_AA_STUCK_EXIT=1, as for exit 3), and the fresh process lists it at its start.
 // aa.log lines: "USB <vid:pid> arrived|left|again: ...", and "USB hotplug: ..." for each step of libusb's hotplug
 // (registering, registered, deregistering, deregistered, <vid:pid> in|out as libusb reports it).
 #pragma once
@@ -24,6 +29,8 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 
 class UsbHub : public aasdk::usb::IUSBHub, public std::enable_shared_from_this<UsbHub> {
@@ -40,6 +47,10 @@ public:
     static bool rebindPort(const std::string &driverDir, const std::string &device = "ci_hdrc.0", int pauseMs = 500);
     static bool selfCheck();
     static const int kStuckArrivals = 4;  // a visit is ~10 s; the morning's session (2026-11-09) came 25 s after car on
+    static const int kSysfsSeconds = 3;   // the dongle stays ~10 s: two checks and a restart fit in one visit
+    // The USB devices (not root hubs, not interfaces) under a sysfs devices folder, by name ("1-1", "2-1.3").
+    static std::set<std::string> kernelDevices(const std::string &dir);
+    static bool sysfsSelfCheck();
 
 private:
     static int onHotplug(libusb_context *, libusb_device *device, libusb_hotplug_event event, void *hub);
@@ -51,6 +62,8 @@ private:
     void stopRetries();
     void cameAgain(const std::string &id);
     std::string name(libusb_device *device);
+    static std::string sysName(libusb_device *device);  // as sysfs names it; "" for a root hub
+    void watchSysfs();
 
     struct Retry {
         libusb_device *device;
@@ -71,4 +84,8 @@ private:
     bool rebound_ = false;  // one rebind per wait for a phone
     std::map<std::string, int> came_;  // arrivals per vid:pid since the last session or quit
     const bool stuckExit_;
+    std::mutex reportedMutex_;          // onHotplug runs on libusb's thread
+    std::set<std::string> reported_;    // sysfs names libusb reported as in (and not out since)
+    std::set<std::string> unreported_;  // in the kernel, not reported, at the last check
+    std::shared_ptr<boost::asio::deadline_timer> sysfsTimer_;
 };

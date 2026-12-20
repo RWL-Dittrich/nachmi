@@ -12,7 +12,7 @@
 // 54, as the vendor's setChargingTime does (it only re-sends the on/off it read; that 215 switches it is inferred).
 // Needs 215 and 216 in NACHMI_WRITES.
 // QML (`vehicle`): items (list of {key, category, group, title, detail, kind "switch" | "choice" | "level", options, first,
-// max, parent, read, presence}; kind "color": options are the swatch colours), canWrite(key),
+// max, parent, read, presence, push}; kind "color": options are the swatch colours; push: a key, presence 0), canWrite(key),
 // write(key, value), raw(id) (the car's byte, -1 if none), pending(key) (the tapped value until the car answers); chargeStart (minutes, -1 none), chargeDelayed,
 // chargeWritable, setCharging(delayed, minutes).
 // Tyres (CarTyres; DriveApplication CTpmsLogic, notes/car-settings.md "Tyres"): states only, no pressures. 543 = 1..3:
