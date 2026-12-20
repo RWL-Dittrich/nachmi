@@ -11,7 +11,8 @@
 //   inset_top, inset_bottom, inset_left, inset_right
 //                  where the app keeps its cards and car marker out of, inside the picture (default 0, 0, 162,
 //                  162: clear of the dials)
-//   density        the size the app draws at (default 130; the apps lay out by width * 160 / density dp)
+//   density        the size the app draws at (default 200; the apps lay out by width * 160 / density dp, so 640 dp
+//                  across the 800; at 130, about 985 dp, the map's text was too small on the cluster, car 2026-12-20)
 //   theme          0 as the phone decides, 1 light, 2 dark (default 2)
 //   full_width, full_height, popup_width, popup_height, window_width, window_height
 //                  the part of the cluster's 800x480 frame (from the top left) each of the cluster's views shows: full
@@ -26,7 +27,7 @@
 #include <string>
 
 struct ClusterLayout {
-    int heightMargin = 0, insetTop = 0, insetBottom = 0, insetLeft = 162, insetRight = 162, density = 130, theme = 2;
+    int heightMargin = 0, insetTop = 0, insetBottom = 0, insetLeft = 162, insetRight = 162, density = 200, theme = 2;
     // by the cluster's view (signal 774: 1 full map, 2 pop-up, 3 window); [0] = no picture
     int areaWidth[4] = { 0, 800, 432, 366 }, areaHeight[4] = { 0, 480, 354, 260 };
     struct Rect {
