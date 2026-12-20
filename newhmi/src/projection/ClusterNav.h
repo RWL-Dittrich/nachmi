@@ -4,8 +4,8 @@
 // cluster as the vendor navigation's export frames would (NavExport.h): every message whose values changed, at once,
 // and all of them again once a second while guidance runs (the vendor sends on change only; whether the cluster
 // times out without repeats is not known); once more with the "no guidance" values when it ends. Over the Sensor
-// Framework peer connection (setSignals, as CarOrders). Only when car writes are on (ADR-0020: the default; "none"
-// or an id list without 91 turns it off) and the build is not the headless logger. Idea of feeding the cluster's
+// Framework peer connection (setSignals, as CarOrders). Only when the car writes name 91 (in the HMI's default
+// list, ADR-0020) or are "all"; "none" or a list without 91 turns it off. Idea of feeding the cluster's
 // widget from the phone: nac_unchained feature 06 (github.com/Omelnyk55/nac_unchained, author Omelnyk55); this code
 // is our own.
 #pragma once

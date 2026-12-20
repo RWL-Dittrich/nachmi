@@ -102,20 +102,19 @@ int main(int argc, char **argv)
     QQmlPropertyMap carData;
     SensorReader sensors(&carData);
     // Car writes (ADR-0020): NACHMI_WRITES lists the ids, "all" or "none"; unset or empty: the ids the owner's car
-    // has used since 2026-12-16, plus 120 (automatic high beam, 2026-12-20) (not in the headless logger, which never writes). CarOrders and VehicleSettings
-    // each still accept only the ids they know.
+    // has used since 2026-12-16, plus 120 (automatic high beam, 2026-12-20) and 91 (the phone's turns to the cluster,
+    // ADR-0022; it stands for all of NavExport's ids) (not in the headless logger, which never writes). CarOrders and
+    // VehicleSettings each still accept only the ids they know.
     QByteArray writes = qgetenv("NACHMI_WRITES");
     if (writes.isEmpty() && !qEnvironmentVariableIsSet("NACHMI_HEADLESS"))
-        writes = "120,253,254,257,258,259,260,261,262,265,266,270,278,279,280,54,69,62,61,66,64,65,67,68,60,63,53,87,163,162,86,72,78,168,167,82,80,49,50,52,215,216,70,71,74,75,85,77,218,219,220,130,128";
+        writes = "91,120,253,254,257,258,259,260,261,262,265,266,270,278,279,280,54,69,62,61,66,64,65,67,68,60,63,53,87,163,162,86,72,78,168,167,82,80,49,50,52,215,216,70,71,74,75,85,77,218,219,220,130,128";
     else if (writes == "none")
         writes.clear();
     CarOrders orders(sensors, writes);
-    // the phone's turns to the cluster's navigation widget (ADR-0022): with car writes on by default or "all", or an
-    // id list that names 91 (guidance on); NACHMI_CLUSTER_NAV picks the message families
-    const QByteArray asked = qgetenv("NACHMI_WRITES");
-    const bool navWrites = asked.isEmpty() ? !qEnvironmentVariableIsSet("NACHMI_HEADLESS")
-                                           : asked == "all" || asked.split(',').contains("91");
-    ClusterNav clusterNav(navWrites, NavExport::families(qgetenv("NACHMI_CLUSTER_NAV")));
+    // the phone's turns to the cluster's navigation widget (ADR-0022): when the writes name 91 (guidance on; in the
+    // default list) or are "all"; NACHMI_CLUSTER_NAV picks the message families
+    ClusterNav clusterNav(writes == "all" || writes.split(',').contains("91"),
+                          NavExport::families(qgetenv("NACHMI_CLUSTER_NAV")));
     VehicleSettings vehicle(sensors, writes);  // Car settings, and the units in System settings
     sensors.addSlowIds(vehicle.ids());  // settings: once a second, and at once after a write
     ReverseCamera camera;  // the reverse camera's page (main.qml) over parkaid's picture

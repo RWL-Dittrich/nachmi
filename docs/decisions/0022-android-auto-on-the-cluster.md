@@ -27,7 +27,7 @@ nachmi-aa offers the phone both, and our own code puts them on the cluster.
   Framework signals sent with `setSignals` over our existing peer connection (the daemon packs the CAN frames).
   Which families the cluster listens to is in the car's coding, not read yet, so all are sent (0x169 InfoNav,
   0x229 Zoom and street, 0x3A1 Rosace, 0x0A9 Nav2); `conf/cluster-nav` picks. On every change, and all again once a
-  second while guidance runs. Only with car writes on (ADR-0020's default or `all`, or a list naming 91).
+  second while guidance runs. Only while the car writes name 91 (in the HMI's default list, ADR-0020) or are `all`.
 - **Map:** nachmi-aa offers a second video channel, a cluster display of 800x480 laid out for the 800x354 the
   cluster's full view shows. Its H.264 goes through a pipe to a second process (`nachmi-aa cluster`), which decodes
   it on the VPU and draws it on `/dev/fb2` as the window manager's "NAV" client, through the unit's own
