@@ -28,8 +28,8 @@ nachmi-aa offers the phone both, and our own code puts them on the cluster.
   Which families the cluster listens to is in the car's coding, not read yet, so all are sent (0x169 InfoNav,
   0x229 Zoom and street, 0x3A1 Rosace, 0x0A9 Nav2); `conf/cluster-nav` picks. On every change, and all again once a
   second while guidance runs. Only while the car writes name 91 (in the HMI's default list, ADR-0020) or are `all`.
-- **Map:** nachmi-aa offers a second video channel, a cluster display of 800x480 laid out for the 800x354 the
-  cluster's full view shows, with an input source of its own (display 1, DPAD_CENTER): without that input the phone
+- **Map:** nachmi-aa offers a second video channel, a cluster display of 800x480, shown whole in the
+  cluster's full view (car 2026-12-20: nac_unchained's 354 rows left a black bar), with an input source of its own (display 1, DPAD_CENTER): without that input the phone
   dropped the session right after our service list (car 2026-12-20). Its H.264 goes through a pipe to a second process (`nachmi-aa cluster`), which decodes
   it on the VPU and draws it on `/dev/fb2` as the window manager's "NAV" client, through the unit's own
   `libWindowManagerLib.so` (opened at run time). The cluster says which view it shows (signal 774); our HMI reads it

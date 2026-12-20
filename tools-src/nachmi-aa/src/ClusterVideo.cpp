@@ -101,15 +101,15 @@ bool ClusterLayout::selfCheck()
     bool ok = l.parse("density=150 theme=1", &error) && l.density == 150 && l.theme == 1 && l.insetLeft == 162;
     ok = ok && !l.parse("density=150 bogus=1", &error) && l.density == 150;  // refused whole
     ok = ok && !l.parse("theme=3", &error) && !l.parse("height_margin=5", &error) && !l.parse("density=", &error);
-    ok = ok && ClusterLayout().pictureHeight() == 354 && ClusterLayout().pictureTop() == 63;
+    ok = ok && ClusterLayout().pictureHeight() == 480 && ClusterLayout().pictureTop() == 0;
     ClusterLayout back;
     ok = ok && back.parse(l.text(), &error) && back.text() == l.text();
-    // the full view is the picture 1:1; the window its middle in 366:260, scaled; the pop-up its middle 432 wide
+    // the full view is the picture 1:1; the window and the pop-up its middle in their shape, scaled
     ClusterLayout d;
     Rect src{}, dst{};
-    ok = ok && d.area(1, &src, &dst) && src == Rect{ 0, 63, 800, 354 } && dst == Rect{ 0, 126, 800, 354 };
-    ok = ok && d.area(3, &src, &dst) && src == Rect{ 151, 63, 498, 354 } && dst == Rect{ 0, 220, 366, 260 };
-    ok = ok && d.area(2, &src, &dst) && src == Rect{ 184, 63, 432, 354 } && !d.area(0, &src, &dst);
+    ok = ok && d.area(1, &src, &dst) && src == Rect{ 0, 0, 800, 480 } && dst == Rect{ 0, 0, 800, 480 };
+    ok = ok && d.area(3, &src, &dst) && src == Rect{ 63, 0, 674, 480 } && dst == Rect{ 0, 220, 366, 260 };
+    ok = ok && d.area(2, &src, &dst) && src == Rect{ 108, 0, 584, 480 } && !d.area(0, &src, &dst);
     ok = ok && d.parse("window_width=800 window_height=200", &error) && d.area(3, &src, &dst)
          && src == Rect{ 0, 140, 800, 200 };
     ok = ok && graphicsMode(1) == 2 && graphicsMode(2) == 4 && graphicsMode(3) == 3 && graphicsMode(0) == 0;
