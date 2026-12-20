@@ -1,0 +1,8 @@
+#!/bin/sh
+# Dry-run stub (bootstart/test/dryrun.sh): parkaid's start lines for run.sh's camera guard (ADR-0021), as many as
+# /tmp/stub-parkaid-starts says (default 1: started once, the normal boot). Any other unit: nothing.
+case "$*" in
+*ovip-parking-aid*) n=$(cat /tmp/stub-parkaid-starts 2>/dev/null || echo 1); i=0
+    while [ "$i" -lt "$n" ]; do echo "Started parking aid system ."; i=$((i + 1)); done ;;
+esac
+exit 0

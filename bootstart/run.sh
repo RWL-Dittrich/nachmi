@@ -5,7 +5,7 @@
 # Runs the installed HMI (/Data/mnt-wt/nachmi/current/, copied to /tmp/nachmi-boot first so an install cannot change
 # it underneath) with NACHMI_BOOT=1, plus our own Android Auto when installed (current/aa/). Settings: the same flag
 # files as nachmi/ on the stick, in /Data/mnt-wt/nachmi/conf/ (writes, touch, media, opaque, cp-1280, camera-place,
-# camera-z, camera-noshow, nofill). shortcut: read here and in nachmi.cmd separately; share them when nachmi.cmd is
+# camera-z, camera-noshow, nofill; cam-off is read by gate.sh). shortcut: read here and in nachmi.cmd separately; share them when nachmi.cmd is
 # reworked (it is in use, ADR-0017 phase 2 left it alone).
 #
 # Way back to the vendor HMI, for the rest of this drive (restore()):
@@ -30,6 +30,7 @@ STABLE_S=${NACHMI_STABLE_S:-60}
 HANG_S=${NACHMI_HANG_S:-20}  # no heartbeat for this long = frozen (it comes every 5 s)
 HB=/tmp/nachmi-boot/heartbeat
 CAP_EVERY=${NACHMI_CAP_EVERY:-30}
+CAM_GUARD_S=${NACHMI_CAM_GUARD_S:-10}  # seconds between the camera guard's looks (cam_guard)
 MAX_RESTARTS=2
 AA_RESTARTS=${NACHMI_AA_RESTARTS:-5}  # nachmi-aa restarts per boot (aa_loop)
 SM=ovip-sys-hmi-uifwksurfacemanager.service
@@ -135,6 +136,7 @@ save_logs() {
     for f in "$W"/hmi-*.out "$W"/aa.log "$W"/cp-bus.log "$W"/sweep.log; do  # sweep.log: the HMI's Drive logs page starts it
         [ -f "$f" ] && save_out "$f"
     done
+    [ -f /tmp/nachmi-cam.log ] && cp /tmp/nachmi-cam.log "$D/nachmi-cam.log"  # the camera library (ADR-0021), a few lines
     # the kernel's USB lines of this boot (owner, 2026-11-16: Android Auto lost after car on, run-588: did the phone
     # leave the bus or did nachmi-aa lose it?). Its times are seconds since boot: the first line ties them to the clock.
     # shortcut: the kernel's buffer as it is now, written over each time; lines pushed out of the buffer are gone.
@@ -198,7 +200,7 @@ restore() {
     stop_aa hard
     [ -f "$W/devnet.sh" ] && sh "$W/devnet.sh" restore  # our HMI undoes it as it exits; again in case it crashed
     /usr/bin/ovip-sys-framerate-reduction.sh nachmi end; log "frame rate reset rc=$?"
-    rm -f "$RUN/takeover" "$RUN/own-aa" "$RUN/restore-request"
+    rm -f "$RUN/takeover" "$RUN/own-aa" "$RUN/restore-request" "$RUN/cam"  # cam: parkaid as stock under the vendor HMI
     # The CarPlay daemon kept running under our HMI with our settings (picture width): a fresh one, which the vendor
     # CarPlay app sets up as at boot (car 2026-11-08: the vendor's CarPlay showed no picture after a Restore).
     systemctl restart oip-pi-dipo.service; log "CarPlay daemon restarted rc=$?"
@@ -213,6 +215,18 @@ restore() {
     systemctl start "$STAGED"; log "staged boot rc=$?"
     save_logs
     exit 0
+}
+
+# The camera library's guard (ADR-0021): parkaid started more than once in this boot (the vendor restarts it after a
+# failure, 3 times, then the whole unit): the library may be the cause, so it stops acting at once (flag gone; it
+# looks once a second) and in the boots after (boot/cam-off-auto, cleared by the next install).
+cam_guard() {
+    [ -e "$RUN/cam" ] || return 0
+    n=$(timeout -t 5 journalctl -b --no-pager -o cat -u ovip-parking-aid.service 2>/dev/null | grep -c "^Started ")
+    [ "${n:-0}" -gt 1 ] || return 0
+    rm -f "$RUN/cam"
+    echo "parkaid started $n times ($(basename "$D"))" >"$B/cam-off-auto"
+    log "camera library off: parkaid started $n times in this boot (boot/cam-off-auto until the next install)"
 }
 
 # power-off (systemd stops us; our HMI gets SIGTERM at the same time): no restore
@@ -307,7 +321,8 @@ while :; do
     t0=$(cut -d. -f1 /proc/uptime); framed=""; why=""; beat=""; beat_at=""
     while kill -0 "$HP" 2>/dev/null; do
         now=$(cut -d. -f1 /proc/uptime)
-        tick=$((tick + 1)); [ $((tick % CAP_EVERY)) = 0 ] && { save_logs; cap_log "$OUT"; cap_log "$W/aa.log"; cap_log "$W/cp-bus.log"; cap_log "$LOG"; save_dlt "$OUT"; }
+        tick=$((tick + 1)); [ $((tick % CAM_GUARD_S)) = 0 ] && cam_guard
+        [ $((tick % CAP_EVERY)) = 0 ] && { save_logs; cap_log "$OUT"; cap_log "$W/aa.log"; cap_log "$W/cp-bus.log"; cap_log "$LOG"; save_dlt "$OUT"; }
         [ -z "$car_up" ] && grep -q "power: car on" "$OUT" && car_up=$now  # a drive from here (save_logs)
         # nachmi-off.cmd may have run before our HMI started (glovebox stick left in at boot): its killall found nothing
         [ -e "$RUN/restore-request" ] && { log "restore requested: stopping it"; kill "$HP"; sleep 2; kill -9 "$HP" 2>/dev/null; break; }

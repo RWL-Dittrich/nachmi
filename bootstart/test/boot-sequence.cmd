@@ -56,6 +56,14 @@ fresh; rm "$B/bad-boots"; mkdir "$B/bad-boots"; gate; rmdir "$B/bad-boots"
 check "gate: bad-boot count not writable -> no takeover" '[ ! -e /run/nachmi/takeover ] && grep -q "not writable" /run/nachmi/gate.log'
 fresh; mkdir -p "$N/current/aa"; echo aa >"$N/current/aa/nachmi-aa"; gate
 check "gate: nachmi-aa installed -> own-aa flag" '[ -e /run/nachmi/takeover ] && [ -e /run/nachmi/own-aa ]'
+fresh; gate
+check "gate: takeover -> camera library flag (ADR-0021)" '[ -e /run/nachmi/cam ] && grep -q ", camera library" /run/nachmi/gate.log'
+fresh; touch "$N/conf/cam-off"; gate
+check "gate: conf/cam-off -> no camera library flag" '[ -e /run/nachmi/takeover ] && [ ! -e /run/nachmi/cam ]'
+fresh; echo "parkaid started 2 times" >"$B/cam-off-auto"; gate; rm -f "$B/cam-off-auto"
+check "gate: boot/cam-off-auto (guard tripped) -> no camera library flag" '[ -e /run/nachmi/takeover ] && [ ! -e /run/nachmi/cam ]'
+fresh; rm -f "$N/autostart"; gate
+check "gate: autostart off -> no camera library flag" '[ ! -e /run/nachmi/cam ]'
 
 # --- runner: Restore factory HMI after it ran long enough
 fresh; echo 262 >"$N/conf/writes"; gate; export FAKE_HMI=quit; run; echo "--- run.log (quit)"; cat /tmp/nachmi-boot/run.log
@@ -63,6 +71,15 @@ check "run/quit: HMI started with NACHMI_BOOT and conf/writes" 'grep -q "NACHMI_
 check "run/quit: bad-boot count back to 0" '[ "$(cat $B/bad-boots)" = 0 ]'
 check "run/quit: runup-complete file written after the first frame" '[ -e /tmp/uifwk.internalapp.runup_complete ] && grep -q "runup complete" /tmp/nachmi-boot/run.log'
 check "run/quit: takeover flag removed" '[ ! -e /run/nachmi/takeover ]'
+check "run/quit: camera library flag removed (parkaid as stock under the vendor HMI)" '[ ! -e /run/nachmi/cam ]'
+# the camera guard: parkaid started twice in this boot (journal stub) -> flag gone at once, off in the boots after
+fresh; gate; echo 2 >/tmp/stub-parkaid-starts; FAKE_HMI=quit NACHMI_CAM_GUARD_S=2 NACHMI_FIRST_FRAME_S=4 NACHMI_STABLE_S=2 sh "$B/run.sh"; rm -f /tmp/stub-parkaid-starts
+check "run/camguard: parkaid restarted -> camera library off, logged, boot/cam-off-auto" 'grep -q "camera library off: parkaid started 2 times" /tmp/nachmi-boot/run.log && [ -s "$B/cam-off-auto" ]'
+gate
+check "run/camguard: the next boot has no camera library flag" '[ -e /run/nachmi/takeover ] && [ ! -e /run/nachmi/cam ]'
+rm -f "$B/cam-off-auto"
+fresh; gate; FAKE_HMI=quit NACHMI_CAM_GUARD_S=2 NACHMI_FIRST_FRAME_S=4 NACHMI_STABLE_S=2 sh "$B/run.sh"
+check "run/camguard: parkaid started once -> camera library stays" '! grep -q "camera library off" /tmp/nachmi-boot/run.log && [ ! -e "$B/cam-off-auto" ]'
 check "run/quit: a fresh CarPlay daemon first" '[ "$(sed -n 1p /tmp/stub-starts)" = "restart oip-pi-dipo.service" ]'
 check "run/quit: then SurfaceManager, then the core" '[ "$(sed -n 2p /tmp/stub-starts)" = ovip-sys-hmi-uifwksurfacemanager.service ] && sed -n 3p /tmp/stub-starts | grep -q "^ovip-sys-hmi-uifwkmasterprocess.service ovip-sys-hmi-uifwkappprocess.service ovip-sys-hmi-systemapp.service$"'
 check "run/quit: then the other wanted units, Android Auto daemon included, software update not" 'sed -n 4p /tmp/stub-starts | grep -q "ovip-sys-radio-app.service" && sed -n 4p /tmp/stub-starts | grep -q "oip-pi-androidauto.service" && ! sed -n 4p /tmp/stub-starts | grep -q swlapplication'

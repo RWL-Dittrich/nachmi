@@ -42,7 +42,16 @@ when ours fails, when the owner taps Restore, or when autostart is turned off.
     are saved whole (one output over 14 MB keeps its first 1 MB and last 8 MB); on /Data cut (first 1500 and last 3000
     lines, 20 MB in all). Our HMI lists them: System settings, About, Drive logs.
     The logs in RAM are cut to their first 256 KB and last 3 MB once over 4 MB (checked every 30 s, as `nachmi.cmd`).
-- On the rootfs: only the unit files and drop-ins (a few KB, one remount). Everything else on `/Data/mnt-wt`.
+- On the rootfs: only the unit files and drop-ins (a few KB, one remount), and the camera library `nachmi-cam.so`
+  next to parkaid's drop-in (ADR-0021: parkaid starts before `/Data/mnt-wt` is mounted). Everything else on
+  `/Data/mnt-wt`.
+- Camera library (ADR-0021, `tools-src/nachmi-cam`; idea from nac_unchained by Omelnyk55): `gate.sh` creates
+  `/run/nachmi/cam` with the takeover unless `conf/cam-off` (settings file `cam-off` on the stick) or
+  `boot/cam-off-auto` exists; only then does the library change parkaid's camera texture (smooth instead of blocky)
+  and let parkaid draw at the size our HMI shows it (1680x810 instead of 1344x648).
+  `run.sh` removes the flag on restore, and every 10 s counts parkaid's starts in the journal: more than one, and the
+  flag goes at once and `boot/cam-off-auto` keeps it off until the next install. Its log: `nachmi-cam.log` in the run
+  logs.
 - systemd on the unit is **204**: drop-ins, `RequiresMountsFor=` and `systemd-analyze critical-chain` exist.
 - Hang check: with `NACHMI_HEARTBEAT` our HMI writes a growing number every 5 s from its GUI thread; `run.sh` stops
   it when the number has not changed for 20 s (frozen) and counts that as a crash. Checked only once a beat has come,

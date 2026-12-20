@@ -10,5 +10,5 @@ Window {
     Timer { interval: 2500; running: true; onTriggered: { line("shown " + camera.shown + " zones " + camera.zones.join(",")); camera.close() } }
     Timer { interval: 3300; running: true; onTriggered: line("after close " + camera.shown) }
     Timer { interval: 6200; running: true; onTriggered: { line("next reverse " + camera.shown); camera.setView(4) } }
-    Timer { interval: 7000; running: true; onTriggered: { line("view " + camera.view); Qt.quit() } }
+    Timer { interval: 7000; running: true; onTriggered: { line("view " + camera.view + " visioPark " + camera.visioPark); Qt.quit() } }
 }

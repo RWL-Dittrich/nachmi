@@ -24,7 +24,12 @@ struct ViewGeometry { int x, y, w, hatch, band; };
 // strip we read); side as before, it worked well (its stripes end at screen 482, our strip starts lower)
 static const ViewGeometry kViews[] = { { 41, 0, 861, 314, 150 }, { 953, 0, 330, 405, 120 } };
 static const int kDown = 4;  // grey copy at 1/4 size
-static const int kHalf = 2;  // memory and live strip at 1/2 size (the GPU scales it up when drawing)
+// memory and live strip at full size (owner, 2026-12-20: the built-up ground was "very blurry"; at 1/2 size on
+// 2026-11-01 a read took 104-118 ms, now 28-30 ms)
+static const int kHalf = 1;
+// free canvas round the view (hatch + band) in canvas pixels: room for the ground to move and turn before the canvas
+// is shifted (by whole pixels: no resampling)
+static const int kRoom = 256;
 // screen rows between the hatch and the band we read: the hatch edge is only known to ±12 px, and hatch rows in the
 // band would be carried into the memory as stripes; these rows fill from the band like the hatch (and we draw them)
 static const int kMargin = 24;
@@ -73,7 +78,7 @@ struct Screen {
 
 CameraFill::CameraFill()
 {
-    // the half-size memory scaled up by the GPU; the off-screen test platform has no GL for an FBO (it crashed there)
+    // drawn through the pose by the GPU; the off-screen test platform has no GL for an FBO (it crashed there)
     if (QGuiApplication::platformName() != "offscreen")
         setRenderTarget(QQuickPaintedItem::FramebufferObject);
     timer.setInterval(100);
@@ -113,7 +118,7 @@ void CameraFill::setActive(bool on)
         return;
     if (on && qgetenv("NACHMI_CAMERA_FILL") != "off" && screen.open()) {
         reset();
-        ticks = msTotal = turned = 0;
+        ticks = msTotal = turned = shifts = 0;
         moved = 0;
         timer.start();
         log(QString("fill: view %1 on, hatch %2,%3 %4x%5, band %6 rows").arg(view_).arg(hatch.x()).arg(hatch.y())
@@ -121,49 +126,89 @@ void CameraFill::setActive(bool on)
     } else if (!on) {
         timer.stop();
         if (ticks)
-            log(QString("fill: view %1 off, %2 reads, %3 ms each, ground moved %4 px, %5 turning").arg(view_).arg(ticks)
-                .arg(msTotal / ticks).arg(qRound(moved)).arg(turned));
+            log(QString("fill: view %1 off, %2 reads, %3 ms each, ground moved %4 px, %5 turning, %6 canvas shifts").arg(view_)
+                .arg(ticks).arg(msTotal / ticks).arg(qRound(moved)).arg(turned).arg(shifts));
     }
     emit activeChanged();
 }
 
 void CameraFill::reset()
 {
-    memory = QImage(hatch.width() / kHalf, (hatch.height() + band.height()) / kHalf, QImage::Format_ARGB32_Premultiplied);
-    memory.fill(Qt::transparent);
-    back = memory;
-    back.detach();
+    canvas = QImage(hatch.width() / kHalf + 2 * kRoom, (hatch.height() + band.height()) / kHalf + 2 * kRoom,
+                    QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::transparent);
+    pose = QTransform::fromTranslate(-kRoom, -kRoom);
     live = QImage(band.width() / kHalf, band.height() / kHalf, QImage::Format_ARGB32_Premultiplied);
     greyPrev.clear();
-    carryX = carryY = 0;
     update();
 }
 
-// The band from the screen into `live` (every other row and pixel), and its grey copy (2x2 of those).
+// The view's coordinates (V): x across the hatch, y down from its top; the strip we read sits at y = stripY. `pose`
+// maps canvas pixels to V. A move g (old V -> new V) only changes the pose, so what the canvas holds is never
+// resampled again: each strip goes in once (through the inverse pose), the screen gets it once (paint, through the
+// pose). When the view would leave the canvas, the canvas shifts by whole pixels (an exact copy). True if it shifted.
+bool CameraFill::advance(QImage &canvas, QTransform &pose, const QTransform &g, const QImage &strip, int stripY, int rows)
+{
+    pose = pose * g;
+    const QRectF view(0, 0, strip.width(), stripY + strip.height());
+    const QRectF need = pose.inverted().mapRect(view);
+    bool shifted = false;
+    if (!QRectF(canvas.rect()).contains(need)) {  // re-centre the view's area, whole pixels
+        const int sx = qRound(need.center().x() - canvas.width() / 2.0), sy = qRound(need.center().y() - canvas.height() / 2.0);
+        QImage fresh(canvas.size(), canvas.format());
+        fresh.fill(Qt::transparent);
+        QPainter q(&fresh);
+        q.setCompositionMode(QPainter::CompositionMode_Source);
+        q.drawImage(-sx, -sy, canvas);
+        q.end();
+        canvas = fresh;
+        pose = QTransform::fromTranslate(sx, sy) * pose;  // canvas point c' was c' + s before
+        shifted = true;
+    }
+    // nearest pixel, no smoothing: a straight move is then a plain copy, a turn a cheap lookup (car 2026-12-20: the whole
+    // strip smoothed took 110-122 ms a read on the main view); the screen pass (paint) smooths once
+    QPainter q(&canvas);
+    q.setCompositionMode(QPainter::CompositionMode_Source);
+    q.setTransform(pose.inverted());
+    q.drawImage(QPointF(0, stripY), strip, QRectF(0, 0, strip.width(), rows < 0 ? strip.height() : qMin(rows, strip.height())));
+    return shifted;
+}
+
+// The grey copy of the band (kDown x kDown blocks: one screen row of each block, 4 pixels averaged). The screen is
+// uncached memory and slow to read (car 2026-12-20: the whole main band at full size, 110-122 ms a read), so only
+// every kDown-th row; the rows that go into the memory come after the estimate (grabRows).
 bool CameraFill::grab()
 {
-    const uchar *fb = screen.shown();
+    frame = screen.shown();
     if (band.right() >= screen.width || band.bottom() >= screen.height || band.left() < 0 || band.top() < 0)
         return false;
-    const int d = kDown / kHalf, lw = live.width(), gw = lw / d, gh = live.height() / d;
-    grey.fill(0, gw * gh);
-    QVector<int> sum(gw);
+    const int gw = band.width() / kDown, gh = band.height() / kDown;
+    grey.resize(gw * gh);
     QVector<uint> row(band.width());
-    for (int y = 0; y < live.height(); ++y) {
-        memcpy(row.data(), fb + (size_t)(band.y() + y * kHalf) * screen.line + band.x() * 4, band.width() * 4);
-        uint *dst = (uint *)live.scanLine(y);
-        if (y % d == 0)
-            sum.fill(0);
-        for (int x = 0; x < lw; ++x) {
-            uint c = row[x * kHalf] | 0xff000000u;  // BGRX little-endian = 0xXXRRGGBB
-            dst[x] = c;
-            sum[x / d] += ((c >> 16 & 0xff) + 2 * (c >> 8 & 0xff) + (c & 0xff)) >> 2;
+    for (int gy = 0; gy < gh; ++gy) {
+        memcpy(row.data(), frame + (size_t)(band.y() + gy * kDown) * screen.line + band.x() * 4, band.width() * 4);
+        for (int gx = 0; gx < gw; ++gx) {
+            int sum = 0;
+            for (int i = 0; i < kDown; ++i) {
+                uint c = row[gx * kDown + i];  // BGRX little-endian = 0xXXRRGGBB
+                sum += ((c >> 16 & 0xff) + 2 * (c >> 8 & 0xff) + (c & 0xff)) >> 2;
+            }
+            grey[gy * gw + gx] = sum / kDown;
         }
-        if (y % d == d - 1)
-            for (int x = 0; x < gw; ++x)
-                grey[(y / d) * gw + x] = sum[x] / (d * d);
     }
     return true;
+}
+
+// The first n rows of the band into `live` (every kHalf-th row and pixel), from the same frame as grab().
+void CameraFill::grabRows(int n)
+{
+    QVector<uint> row(band.width());
+    for (int y = 0; y < qMin(n, live.height()); ++y) {
+        memcpy(row.data(), frame + (size_t)(band.y() + y * kHalf) * screen.line + band.x() * 4, band.width() * 4);
+        uint *dst = (uint *)live.scanLine(y);
+        for (int x = 0; x < live.width(); ++x)
+            dst[x] = row[x * kHalf] | 0xff000000u;
+    }
 }
 
 bool CameraFill::estimate(const QVector<uchar> &prev, const QVector<uchar> &cur, int w, int h, int &dx, double &dy)
@@ -235,55 +280,45 @@ void CameraFill::tick()
     t.start();
     if (!grab())
         return;
-    const int d = kDown / kHalf, gw = live.width() / d, gh = live.height() / d;
-    const int mh = hatch.height() / kHalf;  // memory rows we draw; the rows below hold the previous read
+    const int d = kDown / kHalf, gw = band.width() / kDown, gh = band.height() / kDown;
+    const int stripY = hatch.height() / kHalf;  // V rows above the strip: what we draw
     ++ticks;
+    QTransform g;  // old V -> new V; none for the first read (the strip just goes in)
+    int rows = -1;  // strip rows to put in: only those that reach the hatch before the next read
     if (greyPrev.size() == grey.size()) {
         double dx, dy, turn;
         if (!estimateTurn(greyPrev, grey, gw, gh, dx, dy, turn) && ++skipped < 3)
             return;  // try the next read against the same previous one
-        carryX += dx * d; carryY += dy * d;  // in memory pixels
-        QPainter p(&back);
-        p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.fillRect(0, 0, back.width(), mh, Qt::transparent);
-        p.setClipRect(0, 0, back.width(), mh);
-        bool shifted = false;
-        if (fabs(turn) < 0.003) {  // straight: memory(x, y) = memory(x + ix, y + iy), whole pixels, no blur
-            int ix = qRound(carryX), iy = qRound(carryY);
-            carryX -= ix; carryY -= iy;
-            if (ix || iy) {
-                p.drawImage(-ix, -iy, memory);
-                moved += kHalf * sqrt(double(ix * ix + iy * iy));
-                shifted = true;
-            }
-        } else {  // turning: memory(p) = memory(c + R(turn)(p - c) + t), c = the strip's centre
-            double cx = memory.width() / 2.0, cy = mh + live.height() / 2.0;
-            QTransform f = QTransform::fromTranslate(-cx, -cy) * QTransform().rotateRadians(turn)
-                           * QTransform::fromTranslate(cx + carryX, cy + carryY);
-            moved += kHalf * sqrt(carryX * carryX + carryY * carryY);
-            carryX = carryY = 0;
-            p.setRenderHint(QPainter::SmoothPixmapTransform);
-            p.setTransform(f.inverted());
-            p.drawImage(0, 0, memory);
+        dx *= d; dy *= d;  // in V pixels
+        if (fabs(turn) < 0.003)
+            turn = 0;
+        else
             ++turned;
-            shifted = true;
-        }
-        p.end();
-        if (shifted) {
-            std::swap(memory, back);
-            update();
-        }
+        // the old view at p is the ground now at c + R(turn)(p - c) + (dx, dy) ... seen from the new one: g = f^-1
+        const double cx = live.width() / 2.0, cy = stripY + live.height() / 2.0;
+        g = (QTransform::fromTranslate(-cx, -cy) * QTransform().rotateRadians(turn) * QTransform::fromTranslate(cx + dx, cy + dy)).inverted();
+        moved += kHalf * sqrt(dx * dx + dy * dy);
+        // rows further down go in again at the next read anyway; a turn lifts the strip's ends by turn * w / 2
+        rows = int(ceil(3 * (fabs(dy) + fabs(turn) * live.width() / 2))) + 16;
     }
     skipped = 0;
-    for (int y = 0; y < live.height() && hatch.height() / kHalf + y < memory.height(); ++y)
-        memcpy(memory.scanLine(hatch.height() / kHalf + y), live.constScanLine(y), live.bytesPerLine());
+    grabRows(rows < 0 ? live.height() : rows);
+    if (advance(canvas, pose, g, live, stripY, rows))
+        ++shifts;
     greyPrev = grey;
+    update();
     msTotal += t.elapsed();
 }
 
 void CameraFill::paint(QPainter *p)
 {
-    p->drawImage(QRectF(0, 0, width(), height()), memory, QRectF(0, 0, memory.width(), hatch.height() / kHalf));
+    // only the part of the canvas the item shows goes to the GPU
+    const QRect need = pose.inverted().mapRect(QRectF(0, 0, width() / kHalf, height() / kHalf)).toAlignedRect().adjusted(-1, -1, 1, 1) & canvas.rect();
+    if (need.isEmpty())
+        return;
+    p->setRenderHint(QPainter::SmoothPixmapTransform);
+    p->setTransform(QTransform::fromTranslate(need.x(), need.y()) * pose * QTransform::fromScale(kHalf, kHalf), true);
+    p->drawImage(0, 0, canvas.copy(need));
 }
 
 // Moves a textured grey picture by known steps and checks that estimate finds them.
@@ -333,6 +368,60 @@ int cameraFillSelfTest()
         bool found = CameraFill::estimateTurn(sample(0, 0), sample(0.03, 4), tw, th, dx, dy, turn);
         if (!found || fabs(dy - 4) > 0.7 || fabs(turn - 0.03) > 0.012) {
             fprintf(stderr, "camera fill self-test: turned 0.03 moved 4, found dx %.2f dy %.2f turn %.3f\n", dx, dy, turn);
+            ++fails;
+        }
+    }
+    // the ground built up over 40 reads while turning (0.01 rad and 3 rows a read, as a reverse round a corner)
+    // stays sharp: every pixel was resampled at most twice. The old way (the memory rotated each read) blurred it.
+    {
+        const int w = 120, stripY = 80, sh = 24, tb = 600;
+        QImage world(tb, tb, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < tb; ++y)
+            for (int x = 0; x < tb; ++x)  // sharp checks: the worst case for blur
+                world.setPixel(x, y, ((x / 3 + y / 3) % 2) ? 0xffffffff : 0xff000000);
+        // the strip a camera sees after n reads: the world under the view's strip rows, moved and turned n times
+        QTransform toWorld = QTransform::fromTranslate(tb / 2.0 - w / 2.0, tb / 2.0 - stripY);  // V -> world, read 0
+        auto look = [&](const QTransform &vw) {
+            QImage s(w, sh, QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < sh; ++y)
+                for (int x = 0; x < w; ++x) {
+                    QPointF q = vw.map(QPointF(x + 0.5, stripY + y + 0.5));
+                    s.setPixel(x, y, world.pixel(qBound(0, int(q.x()), tb - 1), qBound(0, int(q.y()), tb - 1)));
+                }
+            return s;
+        };
+        QImage canvas(w + 2 * kRoom, stripY + sh + 2 * kRoom, QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::transparent);
+        QTransform pose = QTransform::fromTranslate(-kRoom, -kRoom);
+        CameraFill::advance(canvas, pose, QTransform(), look(toWorld), stripY);
+        const double cx = w / 2.0, cy = stripY + sh / 2.0;
+        for (int i = 0; i < 40; ++i) {
+            QTransform f = QTransform::fromTranslate(-cx, -cy) * QTransform().rotateRadians(0.01) * QTransform::fromTranslate(cx, cy + 3);
+            toWorld = f * toWorld;  // new V -> old V -> world
+            CameraFill::advance(canvas, pose, f.inverted(), look(toWorld), stripY);
+        }
+        // the hatch rows now, from our memory, against the world: mean difference over the pixels we filled
+        long diff = 0, n = 0;
+        QImage shown(w, stripY, QImage::Format_ARGB32_Premultiplied);
+        shown.fill(Qt::transparent);
+        QPainter sp(&shown);
+        sp.setRenderHint(QPainter::SmoothPixmapTransform);
+        sp.setTransform(pose);
+        sp.drawImage(0, 0, canvas);
+        sp.end();
+        for (int y = 0; y < stripY; ++y)
+            for (int x = 0; x < w; ++x) {
+                QRgb c = shown.pixel(x, y);
+                if (qAlpha(c) < 255)
+                    continue;
+                QPointF q = toWorld.map(QPointF(x + 0.5, y + 0.5));
+                diff += abs(qGray(c) - qGray(world.pixel(qBound(0, int(q.x()), tb - 1), qBound(0, int(q.y()), tb - 1))));
+                ++n;
+            }
+        const double mean = n ? double(diff) / n : 255;
+        // a 3 px checkerboard (127 = noise): this way 44 grey steps off, the old way (rotated each read) 112 (measured)
+        if (n < w * stripY / 2 || mean > 70) {
+            fprintf(stderr, "camera fill self-test: ground after 40 turning reads %.1f grey steps off (%ld px)\n", mean, n);
             ++fails;
         }
     }

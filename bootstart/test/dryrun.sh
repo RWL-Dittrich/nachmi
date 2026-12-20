@@ -13,12 +13,14 @@ B=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$B/.." && pwd)
 DBUSLOG=$ROOT/tools-src/dbuslog/build/dbuslog
 [ -f "$DBUSLOG" ] || sh "$ROOT/tools-src/dbuslog/build.sh" >/dev/null
+sh "$ROOT/tools-src/nachmi-cam/build.sh" >/dev/null  # the camera library goes on the fake stick as on the real one
 
 S=$(mktemp -d)
 cp "$B"/bootcap-*.cmd "$S/"
 mkdir "$S/nachmi-boot"
 cp "$B/bootcap.sh" "$DBUSLOG" "$B/unit/nachmi-bootcap.service" "$B/gate.sh" "$B/run.sh" "$B/vendor-units.sh" \
-   "$B/test/fake-hmi.sh" "$B/test/fake-aa.sh" "$B"/unit/nachmi-gate.service "$B"/unit/nachmi.service "$B"/unit/dropin-*.conf "$S/nachmi-boot/"
+   "$B/test/fake-hmi.sh" "$B/test/fake-aa.sh" "$B"/unit/nachmi-gate.service "$B"/unit/nachmi.service "$B"/unit/dropin-*.conf \
+   "$ROOT/tools-src/nachmi-cam/build/nachmi-cam.so" "$S/nachmi-boot/"
 echo 2 >"$S/nachmi-boot/boots"
 echo on >"$S/nachmi-boot/autostart"
 # phase 3: the stick as bootstart/stick-push.sh nachmi-install leaves it (the fake HMI in place of the real one)

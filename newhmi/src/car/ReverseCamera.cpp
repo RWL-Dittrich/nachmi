@@ -5,6 +5,7 @@
 #include <QtCore/qcoreapplication.h>
 #include <QtCore/qtimer.h>
 #include <QtDBus/qdbusconnection.h>
+#include <QtDBus/qdbusservicewatcher.h>
 
 static const char kSurface[] = "v4lcapture";
 static const char kPark[] = "com.contiautomotive.ParkAidService";
@@ -20,6 +21,18 @@ ReverseCamera::ReverseCamera()
     bus.connect(kPark, kParkPath, kParkIface, "renderingStateChanged", this, SLOT(onRendering(bool)));
     bus.connect(kPark, kParkPath, kParkIface, "renderingViewChanged", this, SLOT(onView(uchar)));
     bus.connect(kPark, kParkPath, kParkIface, "autoViewModeChanged", this, SLOT(onAutoView(bool)));
+    // parkaid sends these signals only after a client said clientConnected(pid != 0) (notes/reverse-camera.md §1);
+    // the vendor DriveApplication did that, but under our boot start it does not run, so the left view never learnt
+    // it was looking from above (owner 2026-12-20: no car there). Say it ourselves, now and after a parkaid restart:
+    // it also resends the current view. A pid that is not DriveApplication's only turns the signals on.
+    auto hello = [this] {
+        callAsync("camera", kPark, kParkPath, kParkIface, "clientConnected",
+                  QVariantList() << uint(QCoreApplication::applicationPid()), this);
+    };
+    auto *w = new QDBusServiceWatcher(kPark, bus, QDBusServiceWatcher::WatchForRegistration, this);
+    connect(w, &QDBusServiceWatcher::serviceRegistered, this, hello);
+    if (onBus(kPark))
+        hello();
 }
 
 const QRect ReverseCamera::kBuffer(288, 72, 1344, 648);
@@ -130,9 +143,11 @@ void ReverseCamera::onView(uchar v)
     emit changed();
 }
 
+// parkaid's auto view switching: only VisioPark has it, so once seen this car has VisioPark. A manual view (Rear, 180°,
+// Zoom) turns auto off; the view choice must stay (owner 2026-12-20: after 180° the bar was gone).
 void ReverseCamera::onAutoView(bool on)
 {
-    autoView = on;
+    autoView = autoView || on;
     emit changed();
 }
 

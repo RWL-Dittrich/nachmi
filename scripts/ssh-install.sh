@@ -39,8 +39,10 @@ else
         [ ! -f ~/nachmi/work/ev-model.bin ] || cp ~/nachmi/work/ev-model.bin "$T/nachmi/aa/"  # scripts/fetch-ev-model.sh
     fi
     B=$ROOT/bootstart
+    sh "$ROOT/tools-src/nachmi-cam/build.sh" >/dev/null 2>&1 || { echo "camera library build failed"; exit 1; }
     cp "$B/gate.sh" "$B/run.sh" "$B/vendor-units.sh" "$B/unit/nachmi-gate.service" "$B/unit/nachmi.service" \
-       "$B/unit/dropin-vendor.conf" "$B/unit/dropin-aa.conf" "$T/nachmi-boot/"
+       "$B/unit/dropin-vendor.conf" "$B/unit/dropin-aa.conf" "$B/unit/dropin-parkaid.conf" \
+       "$ROOT/tools-src/nachmi-cam/build/nachmi-cam.so" "$T/nachmi-boot/"
     cp "$B/nachmi-install.cmd" "$T/"
 fi
 echo "$AUTO" >"$T/nachmi-boot/autostart"

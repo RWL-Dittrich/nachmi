@@ -9,9 +9,12 @@
 // NACHMI_FB=<file>: read a raw 1920x720 BGRX file instead of /dev/fb0 (laptop). NACHMI_CAMERA_FILL=off: nothing.
 // Turns: the left and right half of the strip are matched on their own; when they moved differently the memory is
 // also rotated (estimateTurn; from the picture, so no steering angle or scale is needed).
-// shortcut: on the GUI thread; a turn resamples the memory (smooth), so long turns blur it a little.
+// Sharpness (2026-12-20): full size, and the memory is a canvas plus a pose (canvas -> view): moves and turns only
+// change the pose, each strip goes in once, the screen gets it once; the canvas shifts by whole pixels when needed.
+// shortcut: on the GUI thread.
 #pragma once
 #include <QtGui/qimage.h>
+#include <QtGui/qtransform.h>
 #include <QtCore/qtimer.h>
 #include <QtCore/qvector.h>
 #include <QtQuick/qquickpainteditem.h>
@@ -39,6 +42,9 @@ public:
     // The same per half, for a turn as well (radians; 0 when going straight or a half finds nothing).
     static bool estimateTurn(const QVector<uchar> &prev, const QVector<uchar> &cur, int w, int h, double &dx,
                              double &dy, double &turn);
+    // One read: the pose follows the ground's move g (old view -> new view), the strip (at view row stripY) goes into
+    // the canvas through the new pose (only its first `rows` rows; -1 all). True when the canvas had to shift.
+    static bool advance(QImage &canvas, QTransform &pose, const QTransform &g, const QImage &strip, int stripY, int rows = -1);
 
 signals:
     void viewChanged();
@@ -50,15 +56,18 @@ private slots:
 private:
     void place();
     bool grab();
+    void grabRows(int n);
 
     int view_ = 0;
     QTimer timer;
     QRect hatch, band;      // on the screen
-    QImage memory, back;    // hatch + band rows at half size, ARGB32, alpha 0 = never seen; back: the next one
-    QImage live;            // the band as read this time
+    QImage canvas;          // the ground seen so far, ARGB32, alpha 0 = never seen
+    QTransform pose;        // canvas -> view (hatch-local) coordinates
+    QImage live;            // the band as read this time (its first rows: grabRows)
+    const uchar *frame = 0; // the screen buffer this read comes from
     QVector<uchar> grey, greyPrev;
-    double carryX = 0, carryY = 0, moved = 0;
-    int ticks = 0, msTotal = 0, skipped = 0, turned = 0;
+    double moved = 0;
+    int ticks = 0, msTotal = 0, skipped = 0, turned = 0, shifts = 0;
 };
 
 int cameraFillSelfTest();

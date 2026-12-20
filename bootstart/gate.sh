@@ -10,6 +10,8 @@
 #     its window and kept running for a minute,
 #   - the installed HMI (current/) is complete: MD5SUMS (written last by the install), nachmi-hmi, qml/main.qml.
 # Also /run/nachmi/own-aa when our own Android Auto is installed (current/aa/nachmi-aa): the vendor daemon stays off.
+# Also /run/nachmi/cam (the camera library in parkaid acts, ADR-0021) unless conf/cam-off (the owner's switch) or
+# boot/cam-off-auto (run.sh saw parkaid restart; cleared by the next install) exists.
 # Every decision is one line in /run/nachmi/gate.log and /Data/mnt-wt/nachmi/logs/gate.log (kept short).
 PATH=/bin:/usr/bin:/sbin:/usr/sbin
 export PATH
@@ -37,6 +39,7 @@ fsync "$B/bad-boots"  # only this file: a whole sync waits for everything the bo
 # without a working count a broken HMI would take over every boot (/Data/mnt-wt read-only after an error, say)
 [ "$(cat "$B/bad-boots" 2>/dev/null)" = $((bad + 1)) ] || { say "bad-boot count not writable: vendor HMI"; exit 0; }
 [ -f "$N/current/aa/nachmi-aa" ] && touch "$RUN/own-aa"
+[ -f "$N/conf/cam-off" ] || [ -f "$B/cam-off-auto" ] || touch "$RUN/cam"
 touch "$RUN/takeover"
-say "takeover (try $((bad + 1)) of 2, gate started at $T0 s)$([ -f "$RUN/own-aa" ] && echo ", own Android Auto")"
+say "takeover (try $((bad + 1)) of 2, gate started at $T0 s)$([ -f "$RUN/own-aa" ] && echo ", own Android Auto")$([ -f "$RUN/cam" ] && echo ", camera library")"
 exit 0  # say ends with a false test when the log is short: the unit would show as failed

@@ -1,11 +1,13 @@
 # Changes since the last release
 
-- Sends to the car (climate buttons, car settings) are now on by default: the 52 order ids of the developer's 2020
-  e-208, plus the automatic high beam (120). A `writes` file with `none` in `nachmi/` on the stick turns them all
-  off; with ids, only those.
-- Car settings › Lighting: an Automatic high beam switch (the vendor's high beam key, id 120; its state from id 626).
-- Android Auto asks the phone for 60 frames per second (was 30); smoothest with the experimental 60 Hz panel setting
-  on. Decoding and drawing now run side by side, the phone may send 4 frames before it waits for our receipt (was 1),
-  and frames that arrive together are shown one after the other: slow map pans over a wireless dongle no longer stall.
-- Android Auto no longer stays away for a whole drive when the USB library stops reporting new devices: nachmi-aa
-  notices it within about 6 s and restarts itself.
+- Rear camera: a smoother picture. Our own small library in the vendor's camera program (parkaid) draws the camera
+  image smoothed instead of blocky, only while nachmi runs; if parkaid ever restarts, it switches itself off until
+  the next install, and a `cam-off` file in `nachmi/` on the stick turns it off (ADR-0021). Idea from
+  [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55 (its feature 08); no code from it is used.
+- Rear camera: the ground built up while reversing (the area round the car on the top views) is much sharper: kept at
+  full size, and turns no longer blur it more with every step.
+- Rear camera: the car and the built-up ground show again on the left view when it switches to the view from above
+  (it only worked on the right since the boot start).
+- Rear camera: the vendor's camera program draws its final picture at the size it is shown at (1680x810 instead of
+  1280x720 stretched), for crisper lines and edges. Same switch and safety as above.
+- Rear camera: the view choice (Auto, Rear, 180°, Zoom) stays after picking a view other than Auto.

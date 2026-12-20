@@ -1,6 +1,6 @@
 #!/bin/sh
 # nachmi-uninstall.cmd - removes the early start (ADR-0017, bootstart/README.md): from the rootfs nachmi-gate.service,
-# nachmi.service, their links and every drop-in nachmi.conf (remounted rw only for that, then ro again); from
+# nachmi.service, their links, every drop-in nachmi.conf and the camera library (remounted rw only for that, then ro again); from
 # /Data/mnt-wt/nachmi autostart, boot/, current/, previous/, conf/. Keeps logs/ and ssh/ (the SSH host keys). If our
 # HMI runs from the boot start right now, the vendor HMI comes back at once. The stick workflow (nachmi.cmd) is not
 # affected either way.
@@ -24,11 +24,12 @@ fi
 # every nachmi.conf drop-in, listed or not (an install may have been cut short)
 drops=$(ls "$E"/*.d/nachmi.conf 2>/dev/null)
 ok=1
-if [ -n "$drops" ] || [ -e "$E/nachmi-gate.service" ] || [ -e "$E/nachmi.service" ]; then
+CAM=$E/ovip-parking-aid.service.d/nachmi-cam.so  # the camera library next to its drop-in (ADR-0021)
+if [ -n "$drops" ] || [ -e "$E/nachmi-gate.service" ] || [ -e "$E/nachmi.service" ] || [ -e "$CAM" ]; then
     echo "--- rootfs: remount rw"
     if mount -o remount,rw /; then
         rm -f "$E/oip-cpi-mandatory.target.wants/nachmi-gate.service" "$E/focussed.target.wants/nachmi.service" \
-              "$E/nachmi-gate.service" "$E/nachmi.service"
+              "$E/nachmi-gate.service" "$E/nachmi.service" "$CAM"
         for f in $drops; do rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null; done
         sync
         echo "--- rootfs: remount ro"

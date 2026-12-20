@@ -56,7 +56,7 @@ timeout -t 20 journalctl -b --no-pager >"$O/now/journal.txt" 2>&1  # never block
 step 4
 dmesg >"$O/now/dmesg.txt" 2>&1
 cp /run/nachmi/gate.log "$O/now/" 2>/dev/null
-cp /tmp/nachmi-boot/run.log /tmp/nachmi-boot/hmi-*.out /tmp/nachmi-boot/aa.log /tmp/nachmi-boot/cp-bus.log "$O/now/" 2>/dev/null
+cp /tmp/nachmi-boot/run.log /tmp/nachmi-boot/hmi-*.out /tmp/nachmi-boot/aa.log /tmp/nachmi-boot/cp-bus.log /tmp/nachmi-cam.log "$O/now/" 2>/dev/null
 cp /tmp/dltoffline/*.dlt "$O/now/" 2>/dev/null  # the vendor daemons' trace of this boot, about its last 15 min (bootstart/run.sh)
 step 5
 # Everything log-like comes off the unit once it is on the stick (owner, 2026-11-13: only the drive logs stay, and

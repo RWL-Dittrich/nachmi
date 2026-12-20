@@ -43,7 +43,8 @@ owner's own car. Not affiliated with Peugeot, Stellantis or Continental.
 - **Car settings:** lighting, locking, driving aids, parking, speed and signs, delayed charging.
 - **Performance:** 0-50, 0-100, 80-120, quarter and half mile, a g-force meter, and a launch effect.
 - **Energy:** consumption of this trip, per 10 km and per trip, and the range.
-- **Reverse camera:** the vendor's camera picture with the park sensor zones drawn over it.
+- **Reverse camera:** the vendor's camera picture with the park sensor zones drawn over it, smoothed by our own
+  library in the vendor's camera program (ADR-0021; idea from nac_unchained, see Credits).
 - **Developer settings:** SSH, the car's hotspot, a 60 Hz panel.
 - **The way back:** "Restore factory HMI" on Home, and the vendor HMI starts again by itself after a bad boot.
 
@@ -275,6 +276,13 @@ ssh root@<unit address> 'cat >/tmp/n.cmd && sh /tmp/n.cmd /tmp; cat /tmp/NACHMI-
 but the logs. What each one does: `bootstart/README.md`, phase 3. The drive logs are in
 `/mnt/mmc_ovip_rw/nachmi/logs/` (`run-<n>/`, one per boot) and `/Data/mnt-wt/nachmi/logs/gate.log`:
 `ssh root@<unit address> 'tar -cf - -C /mnt/mmc_ovip_rw/nachmi logs' | tar -xf -` fetches them.
+
+## Credits
+
+- [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55: the ideas behind the rear camera
+  improvements (its feature 08, "Rear Camera Tweaks") and the debloat of the vendor diagnostics (its feature 07). No
+  code from it is used here: nac_unchained is under the PolyForm Noncommercial licence; nachmi's versions are written
+  from our own reading of the firmware.
 
 ## Licence
 

@@ -20,7 +20,7 @@ sleep 1; ctl reverse 1
 wait $HP || true
 ok=1
 check() { grep -qF -- "$2" "$1" || { echo "missing in $(basename "$1"): $2"; ok=0; }; }
-for want in "probe: shown true zones 0,1,-1,-1,-1,-1" "probe: after close false" "probe: next reverse true" "probe: view 4" "camera: on"; do
+for want in "probe: shown true zones 0,1,-1,-1,-1,-1" "probe: after close false" "probe: next reverse true" "probe: view 4 visioPark true" "camera: on"; do
     check "$TMP/hmi.log" "$want"
 done
 check "$TMP/emu.log" "PARKAID setRenderingState False"

@@ -19,7 +19,8 @@ sh "$M/nachmi-install.cmd" "$M"
 check "install finished" 'grep -q "=== done" "$M/NACHMI-INSTALL.log"'
 check "units written" 'cmp -s "$M/nachmi-boot/nachmi-gate.service" $E/nachmi-gate.service && cmp -s "$M/nachmi-boot/nachmi.service" $E/nachmi.service'
 check "gate linked into oip-cpi-mandatory, HMI into focussed" '[ "$(readlink $E/oip-cpi-mandatory.target.wants/nachmi-gate.service)" = $E/nachmi-gate.service ] && [ "$(readlink $E/focussed.target.wants/nachmi.service)" = $E/nachmi.service ]'
-check "36 vendor drop-ins + the Android Auto one" '[ "$(ls $E/*.d/nachmi.conf | wc -l)" = 37 ] && [ "$(wc -l <$N/boot/dropins)" = 36 ]'
+check "36 vendor drop-ins + the Android Auto one + parkaid's" '[ "$(ls $E/*.d/nachmi.conf | wc -l)" = 38 ] && [ "$(wc -l <$N/boot/dropins)" = 36 ]'
+check "camera library: drop-in on parkaid, the library next to it, readable by all (ADR-0021)" 'cmp -s "$M/nachmi-boot/dropin-parkaid.conf" $E/ovip-parking-aid.service.d/nachmi.conf && cmp -s "$M/nachmi-boot/nachmi-cam.so" $E/ovip-parking-aid.service.d/nachmi-cam.so && ls -l $E/ovip-parking-aid.service.d/nachmi-cam.so | grep -q "^-rw-r--r--" && grep -qxF "Environment=LD_PRELOAD=$E/ovip-parking-aid.service.d/nachmi-cam.so" $E/ovip-parking-aid.service.d/nachmi.conf'
 check "drop-in on the master and SurfaceManager, aa one on the daemon" 'cmp -s "$M/nachmi-boot/dropin-vendor.conf" $E/ovip-sys-hmi-uifwkmasterprocess.service.d/nachmi.conf && cmp -s "$M/nachmi-boot/dropin-vendor.conf" $E/ovip-sys-hmi-uifwksurfacemanager.service.d/nachmi.conf && cmp -s "$M/nachmi-boot/dropin-aa.conf" $E/oip-pi-androidauto.service.d/nachmi.conf'
 check "vendor drop-ins next to the vendor own ones (restrict.conf kept)" '[ -f $E/ovip-sys-hmi-uifwkmasterprocess.service.d/nachmi.conf ] && ls $E/bluetooth.service.d/ | grep -q restrict.conf'
 check "rootfs read-only after install" ro
@@ -72,7 +73,7 @@ check "logs: an earlier grab on the stick is kept as NACHMI-BOOT-1" 'grep -q ear
 check "logs: the runs are cleared from the unit once on the stick, the newest and gate.log stay" '[ -z "$(ls -d $N/logs/run-[0-9]* | grep -v run-91)" ] && [ -d $N/logs/run-91 ] && [ -f $N/logs/gate.log ] && grep -q old "$M/NACHMI-BOOT/kept/run-90/hmi-1.out" && [ -f "$M/NACHMI-BOOT/kept/run-90/drive" ] && grep -q "cleared $N/logs/run-90" "$M/NACHMI-BOOT/state.txt"'
 check "logs: boot captures, sweep logs and the loader log are on the stick and off the unit" '[ ! -e $N/logs/boot-3 ] && grep -q cap "$M/NACHMI-BOOT/kept/boot-3/dbus.log" && [ ! -e $N/sweep/sweep-1.log ] && grep -q sw "$M/NACHMI-BOOT/sweep/sweep-1.log" && [ ! -s $NACHMI_LOADER_LOG ] && grep -q ran "$M/NACHMI-BOOT/now/loader.log"'
 rm -f /run/nachmi/takeover
-check "logs: state and kept runs on the stick" 'grep -q "autostart: on" "$M/NACHMI-BOOT/state.txt" && grep -q "drop-ins: 37" "$M/NACHMI-BOOT/state.txt" && [ -f "$M/NACHMI-BOOT/kept/gate.log" ] && [ -d "$M/NACHMI-BOOT/kept/run-1" ]'
+check "logs: state and kept runs on the stick" 'grep -q "autostart: on" "$M/NACHMI-BOOT/state.txt" && grep -q "drop-ins: 38" "$M/NACHMI-BOOT/state.txt" && [ -f "$M/NACHMI-BOOT/kept/gate.log" ] && [ -d "$M/NACHMI-BOOT/kept/run-1" ]'
 check "logs: free space and the size of logs/ in state.txt" 'grep -q "^--- free space" "$M/NACHMI-BOOT/state.txt" && grep -q "/Data/mnt-wt" "$M/NACHMI-BOOT/state.txt" && grep -qE "^logs: [0-9]+ KB" "$M/NACHMI-BOOT/state.txt"'
 check "logs from the stick: no progress lines" '[ -z "$(sh "$M/nachmi-logs.cmd" "$M")" ]'
 P=$(sh "$M/nachmi-logs.cmd" "$M" quiet)
@@ -81,6 +82,7 @@ check "logs from the HMI button (quiet): steps 1 to 7 on stdout, state written" 
 # --- uninstall
 sh "$M/nachmi-uninstall.cmd" "$M"
 check "uninstall: units, links, drop-ins gone" '[ ! -e $E/nachmi-gate.service ] && [ ! -e $E/nachmi.service ] && [ ! -L $E/focussed.target.wants/nachmi.service ] && [ -z "$(ls $E/*.d/nachmi.conf 2>/dev/null)" ]'
+check "uninstall: camera library gone" '[ ! -e $E/ovip-parking-aid.service.d/nachmi-cam.so ]'
 check "uninstall: vendor drop-ins untouched" '[ -f $E/ovip-sys-hmi-uifwkmasterprocess.service.d/restrict.conf ] && [ -f $E/bluetooth.service.d/restrict.conf ]'
 check "uninstall: rootfs read-only" ro
 check "uninstall: boot/, current/, previous/, conf/, autostart gone; logs/ and ssh/ kept" '[ ! -e $N/boot ] && [ ! -e $N/current ] && [ ! -e $N/previous ] && [ ! -e $N/conf ] && [ ! -e $N/autostart ] && [ -d $N/logs ] && [ -f $N/ssh/host_key ]'

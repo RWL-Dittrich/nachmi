@@ -13,8 +13,9 @@
 // 4 180°; car 2026-11-01: only 2 and 3 seen, auto mode switching between them), zones
 // [rearLeft, rearMiddle, rearRight, frontLeft, frontMiddle, frontRight] (level 0 = nearest, -1 = nothing), levels
 // [3, 4, 3, 3, 4, 3], trailer; close(), setView(1..4).
-// Placement: parkaid's surface is a 1344x648 buffer (kBuffer; the vendor's centre area, which parkaid puts at 288,72),
-// views in its top 559 rows. While shown we place it scaled by 1.25 (no stretch) at 0,10: views x 51-1591, y 10-709,
+// Placement: the vendor shows parkaid's surface in a 1344x648 area at 288,72 (kBuffer: the units of the measured view
+// positions; the buffer itself is 1280x720, car 2026-12-20, stretched into that area), views in its top 559 rows. While
+// shown we place it at 0,10, 1680x810 (that area x1.25): views x 51-1591, y 10-709,
 // left of our column (attach(); CameraFill uses the same placement). NACHMI_CAMERA_PLACE="x,y,w,h" overrides it.
 #pragma once
 #include <QtCore/qhash.h>
@@ -45,7 +46,7 @@ public:
     void attach(IviShell &shell, const QByteArray &ourWindow);
 
     bool shown() const { return (signalOn || renderingOn) && !closed; }
-    bool visioPark() const { return autoView; }
+    bool visioPark() const { return autoView; }  // parkaid reported auto view switching at least once
     int view() const { return view_; }
     QVariantList zones() const { return zones_; }
     QVariantList levels() const { return QVariantList() << 3 << 4 << 3 << 3 << 4 << 3; }
