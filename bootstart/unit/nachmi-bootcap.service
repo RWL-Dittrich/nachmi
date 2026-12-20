@@ -1,0 +1,18 @@
+# nachmi boot capture: phase 0 of the early start (bootstart/README.md, ADR-0017).
+# Logs the system bus and the unit timings during a normal boot with the vendor HMI, so the early start knows what
+# the vendor HMI does only at boot. Changes nothing on the car: dbuslog only listens, the rest are queries.
+# bootcap.sh does something only while /Data/mnt-wt/nachmi/boot/capture-left is above 0 (set by bootcap-install.cmd).
+# Remove with bootcap-uninstall.cmd.
+[Unit]
+Description=nachmi boot capture
+DefaultDependencies=no
+After=dbus.service
+RequiresMountsFor=/Data/mnt-wt
+ConditionPathExists=/Data/mnt-wt/nachmi/boot/bootcap.sh
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /Data/mnt-wt/nachmi/boot/bootcap.sh
+
+[Install]
+WantedBy=oip-cpi-mandatory.target

@@ -1,0 +1,80 @@
+# A release for every push to main: builds everything for the unit against the open sysroot
+# (scripts/fetch-open-sysroot.sh: Ubuntu packages only, no firmware file) and publishes scripts/release-pack.sh's zip
+# as release <date>-<commit>: the HMI, the boot scripts, dropbear, sftp-server, dbuslog, sigsweep, and our own
+# Android Auto (nachmi-aa) aside in the zip's extras/aa. Nothing from NXP: nachmi-aa builds against our own
+# declarations of the unit's libvpu (tools-src/nachmi-aa/vpu-abi).
+# Not run here: the laptop checks (newhmi/test/checks.sh need the laptop Qt build) and the firmware symbol check
+# (scripts/check-firmware-symbols.py needs the firmware); run both before pushing.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      NACHMI_OPEN: /home/runner/nachmi/work/open-sysroot
+      AA: 'on'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Tools (g++ 13 cross, as on the laptop; protoc 3.21.12 for aasdk; dbus headers for dbuslog, sigsweep)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-arm-linux-gnueabihf cmake ninja-build protobuf-compiler libdbus-1-dev
+          mkdir -p ~/nachmi/work
+
+      - name: Cache of downloads (open sysroot packages, dropbear, OpenSSH)
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/nachmi/work/open-sysroot/dl
+            /home/runner/nachmi/work/dropbear/*.tar.*
+            /home/runner/nachmi/work/openssh/*.tar.*
+          key: downloads-${{ hashFiles('scripts/open-sysroot.txt', 'tools-src/dropbear/build.sh', 'tools-src/sftp-server/build.sh') }}
+
+      - name: Unit tools
+        run: |
+          for t in dbuslog sigsweep dropbear sftp-server; do sh tools-src/$t/build.sh; done
+
+      - name: Cache of nachmi-aa's dependencies (OpenSSL, libusb, Boost, protobuf)
+        uses: actions/cache@v4
+        with:
+          path: |
+            openauto/cross/prefix
+            openauto/cross/src/*.tar.*
+          key: cross-deps-${{ hashFiles('openauto/cross/build-deps.sh', 'openauto/cross/toolchain.cmake', 'openauto/cross/glibc-compat.c', 'scripts/open-sysroot.txt') }}
+
+      - name: nachmi-aa (dependencies, aasdk, EV model)
+        run: |
+          [ -f openauto/cross/prefix/lib/libprotobuf.a ] || sh openauto/cross/build-deps.sh
+          sh openauto/cross/build-aasdk.sh
+          sh scripts/fetch-ev-model.sh
+
+      - name: Build and pack
+        id: pack
+        run: |
+          V=$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}
+          scripts/release-pack.sh dist "$V"
+          echo "version=$V" >>"$GITHUB_OUTPUT"
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=${{ steps.pack.outputs.version }}
+          AA_NOTE="Our own Android Auto (in place of the vendor's daemon, optional): extras/aa."
+          gh release create "$V" "dist/nachmi-$V.zip" --target "$GITHUB_SHA" --title "nachmi $V" \
+            --notes "Built from $GITHUB_SHA. Install: INSTALL.txt in the zip, or the README's Install on the unit. $AA_NOTE"

@@ -1,0 +1,17 @@
+# nachmi early start (ADR-0017, bootstart/README.md): our HMI in the vendor HMI master's place, right after the
+# compositor, when nachmi-gate.service has set /run/nachmi/takeover. run.sh restarts it after a crash (2 times) and
+# gives the screen back to the vendor HMI after that, after "Restore factory HMI", or when it shows no window.
+[Unit]
+Description=nachmi HMI
+Requires=wayland.service
+After=wayland.service dbus.service nachmi-gate.service
+RequiresMountsFor=/Data/mnt-wt
+ConditionPathExists=/run/nachmi/takeover
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /Data/mnt-wt/nachmi/boot/run.sh
+TimeoutStopSec=15
+
+[Install]
+WantedBy=focussed.target

@@ -1,0 +1,24 @@
+# The open sysroot (scripts/fetch-open-sysroot.sh): Ubuntu 16.04 (xenial, release pocket) packages, pinned by SHA-256.
+# Checked 2026-12-16 against the signed InRelease of ports.ubuntu.com (armhf) and archive.ubuntu.com (amd64), key
+# "Ubuntu Archive Automatic Signing Key (2012)". Qt 5.5.1 as the headers we build with; the unit has 5.5.0.
+# arch  path under the archive  sha256
+armhf pool/main/g/glibc/libc6_2.23-0ubuntu3_armhf.deb 5ff24aacaab8ac9e2627ab50146c034f69331973c4f7c2c3e1fa5578cf4d3f94
+armhf pool/main/g/glibc/libc6-dev_2.23-0ubuntu3_armhf.deb 3eb4833c9ab9ab649d998a0f5e39a18805ae1b43a16a75ef1b6c54ec3647a886
+armhf pool/main/g/gccgo-6/libgcc1_6.0.1-0ubuntu1_armhf.deb 01b0f7b51b694b2553c3f315f9aaa999722a4ecb3fa9387e31ed7361e9df5042
+armhf pool/main/g/gcc-5/libstdc++6_5.3.1-14ubuntu2_armhf.deb 2fadbf42745477997f9425c7500a427669a99da6b5af9ec0a6fc2dddbe534001
+armhf pool/main/q/qtbase-opensource-src/libqt5core5a_5.5.1+dfsg-16ubuntu7_armhf.deb f1519a75a2ebbdb01acba0968eee2b543a8fe00dfc9ed1c109b0175764aac98e
+armhf pool/main/q/qtbase-opensource-src/libqt5gui5_5.5.1+dfsg-16ubuntu7_armhf.deb d01047233de98816a5265d5625d34d8907b8251af56c6b3fd50e0308ad556085
+armhf pool/main/q/qtdeclarative-opensource-src/libqt5qml5_5.5.1-2ubuntu6_armhf.deb 4605910a098484c0fdf9640428ca08c7cf3f1b262112a13dc390ad8aea99cd96
+armhf pool/main/q/qtdeclarative-opensource-src/libqt5quick5_5.5.1-2ubuntu6_armhf.deb 6347db5418731f6511fb546c4eae16d5861f67f8c1ebefbbd8399933b2f37df9
+armhf pool/main/q/qtbase-opensource-src/libqt5dbus5_5.5.1+dfsg-16ubuntu7_armhf.deb abc9608bc0d5dace53f4feac5873b73f8c30af072c892bf9218d6e483f48ee92
+armhf pool/main/q/qtbase-opensource-src/libqt5sql5_5.5.1+dfsg-16ubuntu7_armhf.deb f4f5e2e394902b2e954c16f0cc681260eb4b53e0b52af84b6c2cca4eafa4cce1
+armhf pool/main/w/wayland/libwayland-client0_1.9.0-1_armhf.deb bf756b83d7ec7b98d595c22f892c2dc9ace5764e608c292855e0ed062b354a94
+armhf pool/main/q/qtbase-opensource-src/qtbase5-dev_5.5.1+dfsg-16ubuntu7_armhf.deb c10b89479af849a72a5a47484d1c64b0bc652cc7391baa9c478a38e4db1331c4
+armhf pool/main/q/qtdeclarative-opensource-src/qtdeclarative5-dev_5.5.1-2ubuntu6_armhf.deb 10e7cfa372ff7fc57ca31b4f9866885f35abd03e533b0313c3181dce4dcee6f2
+amd64 pool/main/q/qtbase-opensource-src/qtbase5-dev-tools_5.5.1+dfsg-16ubuntu7_amd64.deb 2e883ef7569c9f760503bc894a4760c2c0db9ee7322d5a9c45c95380c72a988d
+armhf pool/main/d/dbus/libdbus-1-3_1.10.6-1ubuntu3_armhf.deb 4d6fbc69204e341b0f442bf959e5650217e9bd3b805f89120fffa441ba69f168
+armhf pool/main/m/mesa/libegl1-mesa_11.2.0-1ubuntu2_armhf.deb a459dd7a9d0773d7c5f02fd2a5315967f01bb3ccbfe396bd12b50b31a15a5626
+armhf pool/main/m/mesa/libgles2-mesa_11.2.0-1ubuntu2_armhf.deb 520a45f404d53b335b6082047c92a9c23b5c44c9bc32cf34a2da56b3531c5fac
+armhf pool/main/m/mesa/libwayland-egl1-mesa_11.2.0-1ubuntu2_armhf.deb 894e6f7e54026273a933d2b7acec5ff29d29f06576175cc918882caf74810175
+armhf pool/main/a/alsa-lib/libasound2_1.1.0-0ubuntu1_armhf.deb 8aa152b840021ab3fbebe2d099a0106f226eec92551c36ce41d5d3310a059849
+armhf pool/main/z/zlib/zlib1g_1.2.8.dfsg-2ubuntu4_armhf.deb 98f23ecbd414a2a513f8ca479d92b541dd3dddb14b40307ff2cc40a6c55ac565

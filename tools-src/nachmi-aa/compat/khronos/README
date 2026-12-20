@@ -1,0 +1,2 @@
+Khronos EGL 1.5 / GLES 2.0 headers (MIT/Apache-2.0, see each file), copied from Ubuntu's libegl-dev/libgles-dev
+for VideoDisplay.cpp: the firmware sysroot has the Vivante libraries but no headers. Only EGL 1.4 calls are used.

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Dry-run stub of systemctl (scripts/unit-dryrun.sh): keeps a fake set of active units in /tmp and supports only
+# what the unit scripts call. Anything else fails loudly (exit 99).
+S=/tmp/stub-systemctl.active
+[ -f "$S" ] || { grep -l 'platform wayland' /etc/systemd/system/*.service /lib/systemd/system/*.service 2>/dev/null \
+    | xargs -n1 basename | sort -u >"$S"; echo ovip-sys-hmi-uifwksurfacemanager.service >>"$S"; echo ovip-parking-aid.service >>"$S"; }
+case "$1" in
+is-active) grep -qxF "$2" "$S" && { echo active; exit 0; }; echo inactive; exit 3 ;;
+list-jobs) echo "No jobs running." ;;
+list-units) awk '{print $1 " loaded active running stub"}' "$S" ;;
+--failed) ;;
+cat|status) echo "STUB systemctl $* (read-only)" ;;
+stop) shift; for u in "$@"; do grep -vxF "$u" "$S" >"$S.n"; mv "$S.n" "$S"; done; echo "STUB stop $*" >&2 ;;
+start) shift; for u in "$@"; do grep -qxF "$u" "$S" || echo "$u" >>"$S"; done; echo "STUB start $*" >&2 ;;
+*) echo "STUB systemctl: unexpected call: $*" >&2; exit 99 ;;
+esac

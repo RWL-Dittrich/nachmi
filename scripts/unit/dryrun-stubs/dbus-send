@@ -1,0 +1,12 @@
+#!/bin/sh
+# Dry-run stub of dbus-send (scripts/unit-dryrun.sh): answers the NodeHealthMonitor fail-count read and the read-only
+# Sensor Framework / climate getters with fake values. Anything else (setSignals, registerFor, ...) fails loudly.
+case "$*" in
+*org.genivi.NodeHealthMonitor.Info.ReadAppStatistics*) printf 'method return\n   array [\n      uint32 0\n   ]\n' ;;
+*ISensorConnection.getSockAddress*) printf 'method return\n   string "unix:path=/tmp/ovip-SensorServer1"\n' ;;
+*--peer=*ISensorServer.getSensorList*) printf 'method return\n   array [\n      int32 634\n      int32 641\n   ]\n' ;;
+*--peer=*ISensorServer.getSignals*) printf 'method return\n   array [\n      struct {\n         int32 634\n         int32 0\n         array of bytes [\n            13 00\n         ]\n      }\n   ]\n' ;;
+*--peer=*ISensorServer.get[DCH]*) printf 'method return\n   uint32 1\n' ;;
+*ClimateHMIService.getStructuredata*) printf 'method return\n   struct {\n      boolean true\n      string "19"\n   }\n' ;;
+*) echo "STUB dbus-send: unexpected call: $*" >&2; exit 99 ;;
+esac

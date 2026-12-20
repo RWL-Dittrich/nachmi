@@ -1,0 +1,8 @@
+#!/bin/sh
+# Dry-run stub of killall (bootstart/test/dryrun.sh): the chroot sees the laptop's processes too, so only processes
+# of the dry run's own HMI runs (cwd /tmp/nachmi-boot inside the chroot) are signalled, never the laptop's.
+sig=-TERM; case "$1" in -*) sig=$1; shift ;; esac
+for p in /proc/[0-9]*; do
+    [ "$(cat "$p/comm" 2>/dev/null)" = "$1" ] && [ "$(readlink "$p/cwd" 2>/dev/null)" = /tmp/nachmi-boot ] && kill $sig "${p#/proc/}" 2>/dev/null
+done
+exit 0

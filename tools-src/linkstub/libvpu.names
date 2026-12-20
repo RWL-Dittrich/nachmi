@@ -1,0 +1,29 @@
+# The unit's libvpu.so.4 (NXP's i.MX6 VPU library; no open package has it): the functions libimxvpuapi calls
+# (libimxvpuapi/imxvpuapi/imxvpuapi_vpulib.c). A missing one fails the link of nachmi-aa.
+IOFreePhyMem
+IOFreeVirtMem
+IOGetPhyMem
+IOGetVirtMem
+vpu_DecBitBufferFlush
+vpu_DecClose
+vpu_DecClrDispFlag
+vpu_DecGetBitstreamBuffer
+vpu_DecGetInitialInfo
+vpu_DecGetOutputInfo
+vpu_DecGiveCommand
+vpu_DecOpen
+vpu_DecRegisterFrameBuffer
+vpu_DecSetEscSeqInit
+vpu_DecStartOneFrame
+vpu_DecUpdateBitstreamBuffer
+vpu_EncClose
+vpu_EncGetInitialInfo
+vpu_EncGetOutputInfo
+vpu_EncGiveCommand
+vpu_EncOpen
+vpu_EncRegisterFrameBuffer
+vpu_EncStartOneFrame
+vpu_Init
+vpu_SWReset
+vpu_UnInit
+vpu_WaitForInt

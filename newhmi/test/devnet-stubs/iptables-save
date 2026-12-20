@@ -1,0 +1,3 @@
+#!/bin/sh
+# devnet-dry stub: a fixed rule set instead of the laptop's firewall
+echo "*filter"; echo ":INPUT DROP [0:0]"; echo ":OUTPUT DROP [0:0]"; echo COMMIT

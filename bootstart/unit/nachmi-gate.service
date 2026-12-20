@@ -1,0 +1,27 @@
+# nachmi early start (ADR-0017, bootstart/README.md): decides at boot whether our HMI replaces the vendor HMI.
+# gate.sh creates /run/nachmi/takeover (tmpfs) only when autostart is on, the installed HMI checks out and fewer than
+# 2 boots in a row failed. Every vendor HMI unit is ordered after this one (drop-in nachmi.conf) and skipped while the
+# flag exists. If this unit fails, hangs (5 s) or is missing, there is no flag and the vendor HMI boots as always.
+# /Data/mnt-wt is mounted at ~3.5 s, the vendor HMI master starts at ~4.8 s (boot capture 2026-11-01).
+[Unit]
+Description=nachmi boot gate
+DefaultDependencies=no
+# /Data/mnt-wt is mounted in the background by the vendor's early-init.sh (it then touches /run/data_mnt_wt_mounted),
+# not by its .mount unit. RequiresMountsFor alone ordered the gate after local-fs-pre (~2.8 s): fine, but a boot after a
+# hard reset (UBIFS recovery, mounted at 3.50 s) checked the condition below too early and fell to the vendor HMI (car
+# 2026-11-05 18:54, 18:56). early_init_partitions.service is the vendor's wait for that file (and the eMMC ones): it
+# runs in every boot (systemd-analyze plot). Data-mnt-wt.service, tried first, never runs on the car: with only that
+# the gate still raced the mount and lost when it was slow (2026-11-06 14:12: early_init_partitions 1.26 s).
+RequiresMountsFor=/Data/mnt-wt
+Wants=early_init_partitions.service
+After=early_init_partitions.service
+ConditionPathExists=/Data/mnt-wt/nachmi/boot/gate.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=5
+ExecStart=/bin/sh /Data/mnt-wt/nachmi/boot/gate.sh
+
+[Install]
+WantedBy=oip-cpi-mandatory.target

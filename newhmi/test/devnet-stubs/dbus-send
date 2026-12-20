@@ -1,0 +1,8 @@
+#!/bin/sh
+# devnet-dry stub: wifimgr's ApSetTetherMode (int32 accepted) and connman's Service.Disconnect/Remove
+case "$*" in
+*WIFIManager.ApSetTetherMode\ uint32:*|*WIFIManager.ApEnable|*WIFIManager.ApDisable) echo "STUB dbus-send $*" >&2; printf 'method return\n' ;;
+*WIFIManager.ApSetTetherMode*) echo "STUB dbus-send: wrong type: $*" >&2; exit 1 ;;
+*net.connman.Service.Disconnect*|*net.connman.Service.Remove*) echo "STUB dbus-send $*" >&2; printf 'method return\n' ;;
+*) echo "STUB dbus-send: unexpected call: $*" >&2; exit 99 ;;
+esac

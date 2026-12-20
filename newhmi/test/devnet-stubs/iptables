@@ -1,0 +1,3 @@
+#!/bin/sh
+# devnet-dry stub: logs instead of touching a firewall (the dry run shares the laptop's network namespace)
+echo "STUB iptables $*" >&2

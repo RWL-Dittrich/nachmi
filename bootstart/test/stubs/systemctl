@@ -1,0 +1,12 @@
+#!/bin/sh
+# Dry-run stub (bootstart/test/dryrun.sh): the read-only calls the boot scripts make, and "start" / "restart", which are only
+# recorded (one line per call in /tmp/stub-starts). Anything else exits 99.
+case "$1" in
+list-units) echo "wayland.service loaded active running stub"; echo "nachmi-bootcap.service loaded active running stub" ;;
+show) echo "Id=stub"; echo "ActiveEnterTimestampMonotonic=1000000" ;;
+status) echo "STUB systemctl $*" ;;
+is-active) echo inactive; exit 3 ;;
+start) shift; echo "$*" >>/tmp/stub-starts ;;
+restart) echo "$*" >>/tmp/stub-starts ;;
+*) echo "STUB systemctl: unexpected call: $*" >&2; exit 99 ;;
+esac

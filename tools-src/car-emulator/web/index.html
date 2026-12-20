@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car Emulator</title>
+<style>
+  /* Tokens from the "nachmi HMI" design system (project/tokens.json). */
+  :root {
+    --background: #000000; --panel: #08131f; --surface: #0d1218; --raised: #161e27;
+    --hairline: rgba(255,255,255,0.07); --hairline-strong: rgba(255,255,255,0.14);
+    --accent: #2a9dff; --accent-glow: rgba(42,157,255,0.28); --on-accent: #000000;
+    --text: #f2f5f8; --text-dim: #8995a1; --heat: #ff9147; --bad: #ff6b6b;
+    --radius-md: 14px; --radius-lg: 20px; --gap: 16px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--background); color: var(--text);
+         font: 15px/1.4 "Saira Semi Expanded", system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; padding: 16px 24px;
+           background: linear-gradient(180deg, #0e2a45, var(--panel)); border-bottom: 1px solid var(--hairline-strong); }
+  h1 { margin: 0 12px 0 0; font-size: 18px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+  h2 { margin: 0 0 12px; font-size: 13px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: var(--gap); padding: var(--gap); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius-lg); padding: 20px; }
+  .stack { display: grid; gap: var(--gap); align-content: start; }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--gap); }
+  .control { padding: 12px 0; border-top: 1px solid var(--hairline); }
+  .control:first-of-type { border-top: 0; padding-top: 0; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .name { color: var(--text-dim); }
+  .value { font-size: 22px; font-weight: 300; font-variant-numeric: tabular-nums; }
+  .raw { color: var(--text-dim); font: 12px ui-monospace, monospace; }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin-top: 8px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button, select, input[type=text], input[type=search] {
+    font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-md); padding: 6px 12px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); box-shadow: 0 0 14px var(--accent-glow); font-weight: 600; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; color: var(--text-dim); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-dim); }
+  .dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .badge { padding: 2px 10px; border-radius: 999px; background: var(--raised); color: var(--text-dim); font-size: 12px; letter-spacing: .1em; }
+  .badge.on { background: var(--accent); color: var(--on-accent); }
+  ol.log { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow: auto; font: 13px ui-monospace, monospace; }
+  ol.log li { padding: 4px 0; border-top: 1px solid var(--hairline); }
+  .press { color: var(--accent); } .release { color: var(--text-dim); } .note { color: var(--heat); }
+  .held { color: var(--heat); margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; font: 13px ui-monospace, monospace; }
+  td, th { text-align: left; padding: 4px 6px; border-top: 1px solid var(--hairline); }
+  th { color: var(--text-dim); font-weight: 500; }
+  td input { width: 9em; padding: 3px 8px; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .error { color: var(--bad); min-height: 1.4em; }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=file] { color: var(--text-dim); max-width: 100%; }
+  input[type=file]::file-selector-button { font: inherit; color: var(--text); background: var(--raised);
+    border: 1px solid var(--hairline-strong); border-radius: var(--radius-md); padding: 6px 12px; margin-right: 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Car emulator</h1>
+  <span class="chip"><span id="hmidot" class="dot"></span><span id="hmi">no HMI connected</span></span>
+  <span class="chip">Sensor service
+    <span class="seg" id="mode" style="margin:0"></span></span>
+  <label class="chip"><input type="checkbox" id="ignore"> car ignores orders</label>
+  <span class="chip">Preset <select id="preset" aria-label="Preset"></select>
+    <button id="load">Load</button>
+    <input type="text" id="saveas" placeholder="save as…" size="10" aria-label="Save preset as">
+    <button id="save">Save</button></span>
+</header>
+<p class="error" id="error" role="alert" style="margin: 8px 24px 0"></p>
+<main>
+  <div class="stack">
+    <div class="groups" id="groups"></div>
+    <section class="card">
+      <h2>Raw signals</h2>
+      <div class="tools">
+        <input type="search" id="filter" placeholder="id or name (e.g. 650, PULS, TEMP)" size="32" aria-label="Filter signals">
+        <label><input type="checkbox" id="onlyset" checked> only signals the car sends</label>
+      </div>
+      <p class="raw">Removing a signal makes the car's getSignals fail for it, as the real service does.</p>
+      <table><thead><tr><th>id</th><th>name</th><th>bytes (hex)</th><th></th></tr></thead><tbody id="raw"></tbody></table>
+    </section>
+  </div>
+  <div class="stack">
+    <section class="card">
+      <h2>Phone projection</h2>
+      <p class="raw">Android Auto adapter like the real one: shows up as a phone, gives up after 10 s unless the HMI
+        connects, then plays music. "Exit to car" is Android Auto's own exit button. iPhone: CarPlay takes the screen
+        after connecting; "Back to car" is the iPhone's own button.</p>
+      <div class="tools">
+        Android Auto <button id="aaplug">Plug in</button><button id="aaunplug">Unplug</button><button id="aaexit">Exit to car</button>
+        <span class="chip" id="aastate"></span>
+      </div>
+      <div class="tools">
+        CarPlay <button id="cpplug">Plug in</button><button id="cpunplug">Unplug</button><button id="cpback">Back to car</button><br>
+        Media <button id="usbplug">USB stick in</button><button id="usbunplug">USB out</button><button id="btconnect">Phone (BT) on</button><button id="btdisconnect">Phone off</button><br>
+        Car <button id="ignoff">Switch off</button><button id="ignon">Switch on</button>
+        <span class="chip" id="cpstate"></span> <span class="chip" id="powerstate"></span>
+      </div>
+      <ol class="log" id="aalog"></ol>
+    </section>
+    <section class="card">
+      <h2>Orders from the HMI</h2>
+      <div class="held" id="held"></div>
+      <ol class="log" id="orders"></ol>
+    </section>
+    <section class="card">
+      <h2>Replay a car log</h2>
+      <p class="raw">SENSORLOG.log / NACHMI.log from a car run: plays its "sig" lines with their timing.</p>
+      <div class="tools">
+        <input type="file" id="logfile" accept=".log,.txt" aria-label="Car log file">
+        <select id="speed" aria-label="Replay speed"><option value="1">×1</option><option value="4">×4</option><option value="16">×16</option></select>
+        <button id="play">Play</button><button id="stop">Stop</button>
+      </div>
+      <div class="raw" id="replay">no replay running</div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let state = null, signals = [], dragging = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+  const data = await r.json();
+  $("error").textContent = r.ok ? "" : data.error;
+  if (r.ok && data.controls) render(data);
+  return data;
+}
+
+function optionIndex(c) { return c.options.findIndex(o => o.value === c.value); }
+function optionLabel(c) { const i = optionIndex(c); return i < 0 ? (c.value === null ? "not sent" : "raw " + c.value) : c.options[i].label; }
+
+function buildControls(s) {
+  const groups = {};
+  for (const c of s.controls) (groups[c.group] = groups[c.group] || []).push(c);
+  $("groups").innerHTML = "";
+  for (const [name, list] of Object.entries(groups)) {
+    const card = document.createElement("section");
+    card.className = "card";
+    card.innerHTML = `<div class="row"><h2>${name}</h2>${name === "Climate" ? '<span class="badge" id="auto">AUTO</span>' : ""}</div>`;
+    for (const c of list) {
+      const el = document.createElement("div");
+      el.className = "control";
+      el.innerHTML = `<div class="row"><span class="name">${c.label}</span><span class="value" id="v-${c.key}"></span></div>
+                      <div class="raw" id="r-${c.key}"></div>`;
+      if (c.options.length > 4) {
+        const sl = document.createElement("input");
+        Object.assign(sl, { type: "range", min: 0, max: c.options.length - 1, id: "s-" + c.key });
+        sl.setAttribute("aria-label", c.label);
+        sl.addEventListener("pointerdown", () => dragging = c.key);
+        // Every step while dragging goes to the car (the slider only moves in whole option steps); "change" resends
+        // the final value so a late reply cannot leave an older one.
+        sl.addEventListener("input", () => { const cur = state.controls.find(x => x.key === c.key);
+                                              $("v-" + c.key).textContent = cur.options[sl.value].label;
+                                              api("/api/control", { key: c.key, value: cur.options[sl.value].value }); });
+        sl.addEventListener("change", () => { dragging = null; const cur = state.controls.find(x => x.key === c.key);
+                                               api("/api/control", { key: c.key, value: cur.options[sl.value].value }); });
+        el.appendChild(sl);
+      } else {
+        const seg = document.createElement("div");
+        seg.className = "seg"; seg.id = "g-" + c.key;
+        for (const o of c.options) {
+          const b = document.createElement("button");
+          b.textContent = o.label;
+          b.onclick = () => api("/api/control", { key: c.key, value: o.value });
+          seg.appendChild(b);
+        }
+        el.appendChild(seg);
+      }
+      card.appendChild(el);
+    }
+    $("groups").appendChild(card);
+  }
+}
+
+function render(s) {
+  const first = !state || state.controls.length !== s.controls.length;
+  state = s;
+  if (first) buildControls(s);
+  for (const c of s.controls) {
+    if (dragging !== c.key) $("v-" + c.key).textContent = optionLabel(c);
+    $("r-" + c.key).textContent = `signal ${c.id} = ${c.value === null ? "—" : c.value}`;
+    const sl = $("s-" + c.key);
+    if (sl && dragging !== c.key) sl.value = Math.max(0, optionIndex(c));
+    const seg = $("g-" + c.key);
+    if (seg) [...seg.children].forEach((b, i) => {
+      b.classList.toggle("on", c.options[i].value === c.value);
+      b.textContent = c.options[i].label;
+    });
+  }
+  $("auto").classList.toggle("on", s.auto);
+  $("hmidot").classList.toggle("ok", s.connections > 0);
+  $("hmi").textContent = s.connections ? `${s.connections} HMI connection${s.connections > 1 ? "s" : ""}` : "no HMI connected";
+  $("mode").innerHTML = "";
+  for (const m of ["up", "down", "slow"]) {
+    const b = document.createElement("button");
+    b.textContent = m; b.classList.toggle("on", s.mode === m);
+    b.onclick = () => api("/api/emulator", { mode: m });
+    $("mode").appendChild(b);
+  }
+  $("ignore").checked = s.ignoreOrders;
+  const sel = $("preset");
+  if (sel.options.length !== s.presets.length) sel.innerHTML = s.presets.map(p => `<option>${p}</option>`).join("");
+  if (document.activeElement !== sel) sel.value = s.preset;
+  $("held").textContent = s.held.map(h => `held: ${h.id} ${h.name} (${h.since} s)`).join(" · ");
+  $("orders").innerHTML = s.orders.slice().reverse().map(o =>
+    `<li class="${o.value ? "press" : "release"}">${o.t} ${o.value ? "▼ press  " : "▲ release"} ${o.id} ${o.name}` +
+    (o.note ? ` <span class="note">${o.note}</span>` : "") + "</li>").join("") || "<li>none yet</li>";
+  $("aastate").textContent = s.aa.state;
+  $("cpstate").textContent = s.carplay.state;
+  $("powerstate").textContent = "car " + s.power.car + ", panel " + s.power.panel;
+  $("aalog").innerHTML = s.aa.log.slice().reverse().map(l => `<li>${l}</li>`).join("") || "<li>no calls yet</li>";
+  $("replay").textContent = s.replay ? `${s.replay.name}: ${s.replay.pos} / ${s.replay.total} changes at ×${s.replay.speed}` : "no replay running";
+}
+
+async function refreshSignals() {
+  signals = await api("/api/signals");
+  renderSignals();
+}
+
+function renderSignals() {
+  const f = $("filter").value.trim().toUpperCase(), only = $("onlyset").checked;
+  const rows = signals.filter(s => (!only || s.hex !== null) &&
+    (!f || String(s.id) === f || s.name.toUpperCase().includes(f))).slice(0, 200);
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#raw")) return;
+  $("raw").innerHTML = rows.map(s => `<tr><td>${s.id}</td><td>${s.name}</td>
+    <td><input type="text" data-id="${s.id}" value="${s.hex ?? ""}" placeholder="not sent" aria-label="bytes of ${s.id}"></td>
+    <td><button data-set="${s.id}">Set</button> ${s.hex !== null ? `<button data-del="${s.id}">Remove</button>` : ""}</td></tr>`).join("");
+}
+
+$("raw").addEventListener("click", e => {
+  const set = e.target.dataset.set, del = e.target.dataset.del;
+  if (set) api("/api/raw", { id: +set, hex: document.querySelector(`input[data-id="${set}"]`).value.trim() });
+  if (del) api("/api/raw", { id: +del, hex: null });
+});
+$("raw").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.dataset.id)
+  api("/api/raw", { id: +e.target.dataset.id, hex: e.target.value.trim() }); });
+$("filter").addEventListener("input", renderSignals);
+$("onlyset").addEventListener("change", renderSignals);
+$("ignore").addEventListener("change", e => api("/api/emulator", { ignoreOrders: e.target.checked }));
+$("load").onclick = () => api("/api/preset/load", { name: $("preset").value });
+$("save").onclick = () => api("/api/preset/save", { name: $("saveas").value });
+$("play").onclick = async () => {
+  const f = $("logfile").files[0];
+  if (!f) { $("error").textContent = "pick a log file first"; return; }
+  api("/api/replay", { name: f.name, text: await f.text(), speed: +$("speed").value });
+};
+$("stop").onclick = () => api("/api/replay/stop", {});
+for (const [id, action] of [["aaplug", "plug"], ["aaunplug", "unplug"], ["aaexit", "exit"],
+                            ["cpplug", "cpplug"], ["cpunplug", "cpunplug"], ["cpback", "cpback"],
+                            ["usbplug", "usbplug"], ["usbunplug", "usbunplug"], ["btconnect", "btconnect"], ["btdisconnect", "btdisconnect"],
+                            ["ignoff", "ignoff"], ["ignon", "ignon"]])
+  $(id).onclick = () => api("/api/aa", { action });
+
+// live: the server pushes its state version on every change
+let lastVersion = -1;
+new EventSource("/api/events").onmessage = async e => {
+  if (+e.data === lastVersion) return;
+  lastVersion = +e.data;
+  await api("/api/state");  // renders
+  refreshSignals();
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+[submodule "aasdk"]
+	path = aasdk
+	url = https://github.com/RWL-Dittrich/aasdk.git
+	branch = nachmi
+[submodule "libimxvpuapi"]
+	path = libimxvpuapi
+	url = https://github.com/RWL-Dittrich/libimxvpuapi.git
+	branch = nachmi

@@ -1,0 +1,16 @@
+// Stand-in for Qt's QRect: openauto's interfaces only pass rectangles around (nachmi-aa has no Qt; the unit's Qt is
+// built against a different C++ runtime).
+#pragma once
+
+class QRect {
+public:
+    QRect() = default;
+    QRect(int x, int y, int w, int h) : x_(x), y_(y), w_(w), h_(h) {}
+    int x() const { return x_; }
+    int y() const { return y_; }
+    int width() const { return w_; }
+    int height() const { return h_; }
+
+private:
+    int x_ = 0, y_ = 0, w_ = 0, h_ = 0;
+};

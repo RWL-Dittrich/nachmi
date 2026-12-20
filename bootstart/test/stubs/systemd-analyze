@@ -1,0 +1,3 @@
+#!/bin/sh
+# Dry-run stub (bootstart/test/dryrun.sh)
+echo "STUB systemd-analyze $*"

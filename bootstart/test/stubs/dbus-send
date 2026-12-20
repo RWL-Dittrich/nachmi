@@ -1,0 +1,4 @@
+#!/bin/sh
+# Dry-run stub (bootstart/test/dryrun.sh): answers GetSessionState only; anything else exit 99.
+case "$*" in *GetSessionState*) echo "method return sender=:1.15"; echo "   int32 3"; echo "   int32 1" ;;
+*) echo "STUB dbus-send: unexpected call: $*" >&2; exit 99 ;; esac

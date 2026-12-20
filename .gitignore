@@ -1,0 +1,23 @@
+# Vendor firmware, car logs, notes and caches live in the workspace (~/nachmi), outside this repo:
+# scripts/link-workspace.sh. Nothing gathered from the car belongs in here (ADR-0018).
+
+# Downloads of the cross build, and NXP packages from before nachmi-aa had its own VPU declarations (NXP licence)
+/openauto/imx-vpu/
+/openauto/imx-lib/
+/openauto/dl/
+
+# Reference clone nothing builds from
+/openauto/openauto/
+
+# Build output and downloads
+/newhmi/build/
+/newhmi/build-host/
+/newhmi/obj-*/
+/tools-src/*/build/
+/tools-src/nachmi-aa/build-cmake/
+/openauto/cross/src/
+/openauto/cross/prefix/
+/openauto/cross/build-aasdk/
+/openauto/cross/linktest/build/
+/scripts/unit/qmlbench/qmlrun
+__pycache__/

@@ -1,0 +1,3 @@
+#!/bin/sh
+# devnet-dry stub: a running hotspot as on the car
+echo "  PID USER       VSZ STAT COMMAND"; echo " 8929 root      4136 S    hostapd -n -B /Data/mnt-wt/wifi/node/shim-hostapd.conf"; echo " 4194305 nobody    2420 S    /usr/bin/dnsmasq -l /Data/mnt-wt/wifi/node/dnsmasq.leases"

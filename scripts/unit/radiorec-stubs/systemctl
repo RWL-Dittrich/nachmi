@@ -1,0 +1,6 @@
+#!/bin/sh
+# Dry-run stub of systemctl for radiorec.cmd: only "status" (read-only) answers; anything else fails loudly.
+case "$*" in
+*status*) echo "STUB systemctl: $*"; echo "   Active: active (running)" ;;
+*) echo "STUB systemctl: unexpected call: $*" >&2; exit 99 ;;
+esac

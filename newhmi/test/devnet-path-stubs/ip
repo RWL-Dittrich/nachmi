@@ -1,0 +1,3 @@
+#!/bin/sh
+# devnet-dry stub: the laptop shares the network namespace, so ip only logs
+echo "STUB ip $*" >&2

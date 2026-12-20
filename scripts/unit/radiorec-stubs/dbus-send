@@ -1,0 +1,8 @@
+#!/bin/sh
+# Dry-run stub of dbus-send for radiorec.cmd (scripts/unit-dryrun.sh): only the read-only calls it makes
+# (Introspect, AudioManager GetList*) answer; anything else fails loudly.
+case "$*" in
+*org.freedesktop.DBus.Introspectable.Introspect*) printf 'method return\n   string "<node/>"\n' ;;
+*CommandInterface.GetListMain*) printf 'method return\n   int16 0\n   array [\n   ]\n' ;;
+*) echo "STUB dbus-send: unexpected call: $*" >&2; exit 99 ;;
+esac

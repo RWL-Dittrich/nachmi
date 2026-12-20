@@ -1,0 +1,653 @@
+#include "VideoDisplay.h"
+#include <f1x/openauto/Common/Log.hpp>
+#define WL_EGL_PLATFORM 1
+#include <EGL/egl.h>
+#include <GLES2/gl2.h>
+#include <imxvpuapi/imxvpuapi.h>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <poll.h>
+
+namespace sink = aap_protobuf::service::media::sink::message;
+namespace input = aap_protobuf::service::inputsource::message;
+using f1x::openauto::autoapp::projection::TouchEvent;
+using f1x::openauto::autoapp::projection::TouchPoint;
+
+const char VideoDisplay::kSurfaceName[] = "NACHMI_AA";
+
+static bool validWidth(int w) { return w == 1632 || w == 1344 || w == 1920; }
+static std::atomic<int> gWidth{ [] {
+    const char *e = std::getenv("NACHMI_AA_WIDTH");
+    return e && validWidth(std::atoi(e)) ? std::atoi(e) : 1632;
+}() };
+
+int VideoDisplay::width() { return gWidth; }
+
+bool VideoDisplay::setWidth(int w)
+{
+    if (!validWidth(w))
+        return false;
+    gWidth = w;
+    return true;
+}
+
+// libwayland-client 1.x C API, declared here because the host's headers are newer than the unit's library (as
+// newhmi/src/shell/IviShell.cpp).
+extern "C" {
+struct wl_display;
+struct wl_proxy;
+struct wl_egl_window;
+struct wl_interface {
+    const char *name;
+    int version;
+    int method_count;
+    const void *methods;
+    int event_count;
+    const void *events;
+};
+extern const struct wl_interface wl_registry_interface;
+extern const struct wl_interface wl_compositor_interface;
+extern const struct wl_interface wl_surface_interface;
+extern const struct wl_interface wl_seat_interface;
+extern const struct wl_interface wl_touch_interface;
+extern const struct wl_interface wl_ivi_interface;  // register_surface(o wl_surface, s id): wl-ivi-protocol.h
+extern const struct wl_interface wl_ivi_shell_interface;
+extern const struct wl_interface wl_ivi_animation_group_interface;
+wl_display *wl_display_connect(const char *name);
+void wl_display_disconnect(wl_display *display);
+int wl_display_roundtrip(wl_display *display);
+int wl_display_dispatch_pending(wl_display *display);
+int wl_display_flush(wl_display *display);
+int wl_display_get_fd(wl_display *display);
+int wl_display_prepare_read(wl_display *display);
+int wl_display_read_events(wl_display *display);
+void wl_display_cancel_read(wl_display *display);
+wl_proxy *wl_proxy_marshal_constructor(wl_proxy *proxy, uint32_t opcode, const wl_interface *iface, ...);
+void wl_proxy_marshal(wl_proxy *proxy, uint32_t opcode, ...);
+int wl_proxy_add_listener(wl_proxy *proxy, void (**implementation)(void), void *data);
+void wl_proxy_destroy(wl_proxy *proxy);
+wl_egl_window *wl_egl_window_create(wl_proxy *surface, int width, int height);
+void wl_egl_window_destroy(wl_egl_window *window);
+}
+#include "../../wl-ivi/wl-ivi-protocol.h"
+
+// Vivante GL_VIV_direct_texture (values from gstreamer-imx's eglvivsink): the texture reads a YUV frame in place.
+#define GL_VIV_I420 0x8FC5
+typedef void (*TexDirectVIVMap)(GLenum target, GLsizei width, GLsizei height, GLenum format, GLvoid **logical,
+                                const GLuint *physical);
+typedef void (*TexDirectInvalidateVIV)(GLenum target);
+
+namespace {
+
+// The fingers on our surface, as Android Auto wants them: every event carries all fingers, actionIndex names the
+// one that changed.
+struct Touch {
+    VideoDisplay::TouchSink sink;
+    std::vector<TouchPoint> points;
+
+    static uint32_t phoneX(int32_t fixed)
+    {
+        return fixed / 256 + (VideoDisplay::touchInVideo() ? (VideoDisplay::kVideoWidth - VideoDisplay::width()) / 2 : 0);
+    }
+    static uint32_t phoneY(int32_t fixed)
+    {
+        return fixed / 256 + (VideoDisplay::touchInVideo() ? (VideoDisplay::kVideoHeight - VideoDisplay::kHeight) / 2 : 0);
+    }
+
+    void send(input::PointerAction action, size_t index)
+    {
+        if (sink)
+            sink(TouchEvent{ action, points, uint32_t(index) });
+    }
+    size_t find(int32_t id) const
+    {
+        for (size_t i = 0; i < points.size(); i++)
+            if (points[i].pointerId == uint32_t(id))
+                return i;
+        return points.size();
+    }
+
+    static void onDown(void *data, wl_proxy *, uint32_t, uint32_t, wl_proxy *, int32_t id, int32_t x, int32_t y)
+    {
+        Touch *t = static_cast<Touch *>(data);
+        t->points.push_back(TouchPoint{ phoneX(x), phoneY(y), uint32_t(id) });
+        t->send(t->points.size() == 1 ? input::ACTION_DOWN : input::ACTION_POINTER_DOWN, t->points.size() - 1);
+    }
+    static void onUp(void *data, wl_proxy *, uint32_t, uint32_t, int32_t id)
+    {
+        Touch *t = static_cast<Touch *>(data);
+        size_t i = t->find(id);
+        if (i == t->points.size())
+            return;
+        t->send(t->points.size() == 1 ? input::ACTION_UP : input::ACTION_POINTER_UP, i);
+        t->points.erase(t->points.begin() + i);
+    }
+    static void onMotion(void *data, wl_proxy *, uint32_t, int32_t id, int32_t x, int32_t y)
+    {
+        Touch *t = static_cast<Touch *>(data);
+        size_t i = t->find(id);
+        if (i == t->points.size())
+            return;
+        t->points[i].x = phoneX(x);
+        t->points[i].y = phoneY(y);
+        t->send(input::ACTION_MOVED, i);
+    }
+    static void onFrame(void *, wl_proxy *) {}
+    // the compositor took the touch away (e.g. our surface hidden): lift every finger
+    static void onCancel(void *data, wl_proxy *)
+    {
+        Touch *t = static_cast<Touch *>(data);
+        while (!t->points.empty()) {
+            t->send(t->points.size() == 1 ? input::ACTION_UP : input::ACTION_POINTER_UP, t->points.size() - 1);
+            t->points.pop_back();
+        }
+    }
+};
+
+struct Wayland {
+    wl_display *display = nullptr;
+    wl_proxy *compositor = nullptr, *ivi = nullptr, *shell = nullptr, *surface = nullptr, *seat = nullptr,
+             *touchDevice = nullptr;
+    Touch *touch = nullptr;
+    wl_egl_window *window = nullptr;
+
+    static void onGlobal(void *data, wl_proxy *registry, uint32_t name, const char *iface, uint32_t)
+    {
+        Wayland *w = static_cast<Wayland *>(data);
+        auto bind = [&](const wl_interface &i) {
+            return wl_proxy_marshal_constructor(registry, 0 /* bind */, &i, name, i.name, 1u, (void *)0);
+        };
+        if (!w->compositor && std::strcmp(iface, wl_compositor_interface.name) == 0)
+            w->compositor = bind(wl_compositor_interface);
+        if (!w->ivi && std::strcmp(iface, wl_ivi_interface.name) == 0)
+            w->ivi = bind(wl_ivi_interface);
+        if (!w->shell && std::strcmp(iface, wl_ivi_shell_interface.name) == 0)
+            w->shell = bind(wl_ivi_shell_interface);
+        if (!w->seat && std::strcmp(iface, wl_seat_interface.name) == 0) {
+            w->seat = bind(wl_seat_interface);  // v1: capabilities only
+            static void (*listener[])(void) = { (void (*)(void))onSeatCapabilities };
+            wl_proxy_add_listener(w->seat, listener, w);
+        }
+    }
+    static void onSeatCapabilities(void *data, wl_proxy *seat, uint32_t caps)
+    {
+        Wayland *w = static_cast<Wayland *>(data);
+        if (!(caps & 4 /* touch */) || w->touchDevice)
+            return;
+        w->touchDevice = wl_proxy_marshal_constructor(seat, 2 /* get_touch */, &wl_touch_interface, (void *)0);
+        static void (*listener[])(void) = { (void (*)(void))Touch::onDown, (void (*)(void))Touch::onUp,
+                                            (void (*)(void))Touch::onMotion, (void (*)(void))Touch::onFrame,
+                                            (void (*)(void))Touch::onCancel };
+        wl_proxy_add_listener(w->touchDevice, listener, w->touch);
+        OPENAUTO_LOG(info) << "[VideoDisplay] touch from the compositor's seat";
+    }
+    static void onGlobalRemove(void *, wl_proxy *, uint32_t) {}
+
+    bool open()
+    {
+        setenv("WL_SEAT_FILTER", "2", 0);  // the vendor libwayland-client then only shows seat 2 (Handwriting)
+        display = wl_display_connect(nullptr);
+        if (!display) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] no Wayland display (XDG_RUNTIME_DIR?)";
+            return false;
+        }
+        wl_proxy *registry = wl_proxy_marshal_constructor(reinterpret_cast<wl_proxy *>(display), 1 /* get_registry */,
+                                                          &wl_registry_interface, (void *)0);
+        static void (*listener[])(void) = { (void (*)(void))onGlobal, (void (*)(void))onGlobalRemove };
+        wl_proxy_add_listener(registry, listener, this);
+        wl_display_roundtrip(display);
+        wl_display_roundtrip(display);  // the seat's capabilities
+        if (!touchDevice)
+            OPENAUTO_LOG(error) << "[VideoDisplay] no touch seat";
+        if (!compositor || !ivi) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] compositor offers no wl_compositor or wl_ivi";
+            return false;
+        }
+        surface = wl_proxy_marshal_constructor(compositor, 0 /* create_surface */, &wl_surface_interface, (void *)0);
+        // the compositor manages (and our HMI places) only surfaces registered under a name
+        wl_proxy_marshal(ivi, 0 /* register_surface */, surface, VideoDisplay::kSurfaceName);
+        window = wl_egl_window_create(surface, VideoDisplay::width(), VideoDisplay::kHeight);
+        return window != nullptr;
+    }
+
+    // NACHMI_AA_PLACE: as IviShell::place in our HMI: beside the left column (full screen: at 0), 1:1, on top, visible.
+    void place()
+    {
+        if (!shell)
+            return;
+        wl_proxy *group = wl_proxy_marshal_constructor(shell, 0 /* create_animation_group */,
+                                                       &wl_ivi_animation_group_interface, (void *)0);
+        auto bezier = [&](uint32_t prop, int a, int b) {
+            int fa = a * 256, fb = b * 256;
+            wl_proxy_marshal(group, 6 /* animate_cubicbezier2d */, VideoDisplay::kSurfaceName, prop, 0u, 0u,
+                             fa / 3, fb / 3, 2 * (fa / 3), 2 * (fb / 3), fa, fb, 0u, 0u);
+        };
+        bezier(0 /* position */, VideoDisplay::width() == 1920 ? 0 : 288, 0);
+        bezier(6 /* size */, VideoDisplay::width(), VideoDisplay::kHeight);
+        wl_proxy_marshal(group, 5 /* animate_scalar */, VideoDisplay::kSurfaceName, 1u /* z-order */, 0u, 0u, 100 * 256, 0u, 0u);
+        wl_proxy_marshal(group, 5 /* animate_scalar */, VideoDisplay::kSurfaceName, 2u /* opacity */, 0u, 0u, 256, 0u, 0u);
+        wl_proxy_marshal(group, 0 /* start */);
+        wl_display_flush(display);
+        OPENAUTO_LOG(info) << "[VideoDisplay] placed " << VideoDisplay::kSurfaceName << " ourselves";
+    }
+
+    // Reads and handles what the compositor sent (touches), without waiting.
+    void pump()
+    {
+        while (wl_display_prepare_read(display) != 0)
+            wl_display_dispatch_pending(display);
+        wl_display_flush(display);
+        pollfd p{ wl_display_get_fd(display), POLLIN, 0 };
+        if (poll(&p, 1, 0) > 0)
+            wl_display_read_events(display);
+        else
+            wl_display_cancel_read(display);
+        wl_display_dispatch_pending(display);
+    }
+
+    void close()
+    {
+        if (window)
+            wl_egl_window_destroy(window);
+        if (surface) {
+            wl_proxy_marshal(surface, 0 /* destroy */);
+            wl_proxy_destroy(surface);
+        }
+        if (display)
+            wl_display_disconnect(display);  // also drops compositor, ivi and shell on the server
+        *this = Wayland();
+    }
+};
+
+struct Gles {
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLContext context = EGL_NO_CONTEXT;
+    EGLSurface surface = EGL_NO_SURFACE;
+    GLuint program = 0, texture = 0;
+    GLint uvAttr = -1, posAttr = -1;
+    TexDirectVIVMap texMap = nullptr;
+    TexDirectInvalidateVIV texInvalidate = nullptr;
+
+    bool open(Wayland &wl)
+    {
+        display = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(wl.display));
+        EGLint major = 0, minor = 0;
+        if (display == EGL_NO_DISPLAY || !eglInitialize(display, &major, &minor)) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] eglInitialize failed";
+            return false;
+        }
+        eglBindAPI(EGL_OPENGL_ES_API);
+        const EGLint configAttrs[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+                                       EGL_BLUE_SIZE, 8, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE };
+        EGLConfig config;
+        EGLint n = 0;
+        if (!eglChooseConfig(display, configAttrs, &config, 1, &n) || n < 1) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] no EGL config";
+            return false;
+        }
+        const EGLint contextAttrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttrs);
+        surface = eglCreateWindowSurface(display, config, reinterpret_cast<EGLNativeWindowType>(wl.window), nullptr);
+        if (context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE || !eglMakeCurrent(display, surface, surface, context)) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] EGL context/surface failed: 0x" << std::hex << eglGetError();
+            return false;
+        }
+        texMap = reinterpret_cast<TexDirectVIVMap>(eglGetProcAddress("glTexDirectVIVMap"));
+        texInvalidate = reinterpret_cast<TexDirectInvalidateVIV>(eglGetProcAddress("glTexDirectInvalidateVIV"));
+        if (!texMap || !texInvalidate) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] no glTexDirectVIVMap";
+            return false;
+        }
+        OPENAUTO_LOG(info) << "[VideoDisplay] EGL " << major << "." << minor << ", " << glGetString(GL_RENDERER);
+
+        const char *vs = "attribute vec2 pos; attribute vec2 uv; varying vec2 v;\n"
+                         "void main() { gl_Position = vec4(pos, 0.0, 1.0); v = uv; }\n";
+        const char *fs = "precision mediump float; varying vec2 v; uniform sampler2D tex;\n"
+                         "void main() { gl_FragColor = vec4(texture2D(tex, v).rgb, 1.0); }\n";
+        program = glCreateProgram();
+        for (auto s : { std::make_pair(GL_VERTEX_SHADER, vs), std::make_pair(GL_FRAGMENT_SHADER, fs) }) {
+            GLuint shader = glCreateShader(s.first);
+            glShaderSource(shader, 1, &s.second, nullptr);
+            glCompileShader(shader);
+            GLint ok = 0;
+            glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+            if (!ok) {
+                char log[512] = "";
+                glGetShaderInfoLog(shader, sizeof log, nullptr, log);
+                OPENAUTO_LOG(error) << "[VideoDisplay] shader: " << log;
+                return false;
+            }
+            glAttachShader(program, shader);
+        }
+        glLinkProgram(program);
+        glUseProgram(program);
+        posAttr = glGetAttribLocation(program, "pos");
+        uvAttr = glGetAttribLocation(program, "uv");
+        glUniform1i(glGetUniformLocation(program, "tex"), 0);
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);  // 1:1, no scaling
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glViewport(0, 0, VideoDisplay::width(), VideoDisplay::kHeight);
+        return glGetError() == GL_NO_ERROR;
+    }
+
+    // Draws the middle width() x kHeight of a decoded I420 frame (stride x height pixels in memory), 1:1.
+    void draw(uint8_t *virt, imx_vpu_phys_addr_t phys, unsigned stride, unsigned height)
+    {
+        GLvoid *logical = virt;
+        GLuint physical = static_cast<GLuint>(phys);
+        texMap(GL_TEXTURE_2D, stride, height, GL_VIV_I420, &logical, &physical);
+        texInvalidate(GL_TEXTURE_2D);
+        const float x0 = float((VideoDisplay::kVideoWidth - VideoDisplay::width()) / 2) / stride;
+        const float x1 = x0 + float(VideoDisplay::width()) / stride;
+        const float y0 = float((VideoDisplay::kVideoHeight - VideoDisplay::kHeight) / 2) / height;
+        const float y1 = y0 + float(VideoDisplay::kHeight) / height;
+        const GLfloat pos[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+        const GLfloat uv[] = { x0, y1, x1, y1, x0, y0, x1, y0 };  // row 0 of the frame is the top
+        glVertexAttribPointer(posAttr, 2, GL_FLOAT, GL_FALSE, 0, pos);
+        glVertexAttribPointer(uvAttr, 2, GL_FLOAT, GL_FALSE, 0, uv);
+        glEnableVertexAttribArray(posAttr);
+        glEnableVertexAttribArray(uvAttr);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        eglSwapBuffers(display, surface);
+    }
+
+    void close()
+    {
+        if (display != EGL_NO_DISPLAY) {
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (surface != EGL_NO_SURFACE)
+                eglDestroySurface(display, surface);
+            if (context != EGL_NO_CONTEXT)
+                eglDestroyContext(display, context);
+            eglTerminate(display);
+        }
+        *this = Gles();
+    }
+};
+
+struct Decoder {
+    ImxVpuDecoder *vpu = nullptr;
+    ImxVpuDMABuffer *bitstream = nullptr;
+    std::vector<ImxVpuFramebuffer> framebuffers;
+    std::vector<ImxVpuDMABuffer *> buffers;
+    ImxVpuFramebufferSizes sizes{};
+    bool loaded = false;
+
+    // libimxvpuapi asks for the VPU's minimum plus 5 spare frame buffers (MIN_NUM_FREE_FB_REQUIRED, for GStreamer's
+    // queues); only its imx_vpu_dec_check_if_can_decode needs those, not the decoding. At 1080p each takes 3.6 MB of
+    // contiguous memory, of which there are about 34 MB (8 fitted on the car).
+    static const unsigned kLibSpare = 5;
+
+    // the VPU read the stream's SPS: frame buffers for it (its minimum, plus the one on the screen and one spare)
+    static int onInitialInfo(ImxVpuDecoder *, ImxVpuDecInitialInfo *info, unsigned int, void *data)
+    {
+        Decoder *d = static_cast<Decoder *>(data);
+        d->freeFramebuffers();
+        imx_vpu_calc_framebuffer_sizes(info->color_format, info->frame_width, info->frame_height,
+                                       info->framebuffer_alignment, info->interlacing, 0, &d->sizes);
+        unsigned count = info->min_num_required_framebuffers - kLibSpare + 2;
+        OPENAUTO_LOG(info) << "[VideoDisplay] stream " << info->frame_width << "x" << info->frame_height << ", "
+                           << count << " frame buffers of " << d->sizes.total_size << " bytes, stride "
+                           << d->sizes.y_stride << ", height " << d->sizes.aligned_frame_height;
+        d->framebuffers.resize(count);
+        for (unsigned i = 0; i < count; i++) {
+            ImxVpuDMABuffer *b = imx_vpu_dma_buffer_allocate(imx_vpu_dec_get_default_allocator(), d->sizes.total_size,
+                                                             info->framebuffer_alignment, 0);
+            if (!b) {
+                OPENAUTO_LOG(error) << "[VideoDisplay] frame buffer " << i << " not allocated (contiguous memory)";
+                d->framebuffers.resize(i);
+                return 0;
+            }
+            d->buffers.push_back(b);
+            imx_vpu_fill_framebuffer_params(&d->framebuffers[i], &d->sizes, b, nullptr);
+        }
+        return imx_vpu_dec_register_framebuffers(d->vpu, d->framebuffers.data(), count) == IMX_VPU_DEC_RETURN_CODE_OK;
+    }
+
+    bool open()
+    {
+        if (imx_vpu_dec_load() != IMX_VPU_DEC_RETURN_CODE_OK) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] VPU firmware not loaded";
+            return false;
+        }
+        loaded = true;
+        size_t size;
+        unsigned int alignment;
+        imx_vpu_dec_get_bitstream_buffer_info(&size, &alignment);
+        bitstream = imx_vpu_dma_buffer_allocate(imx_vpu_dec_get_default_allocator(), size, alignment, 0);
+        if (!bitstream) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] no bitstream buffer";
+            return false;
+        }
+        ImxVpuDecOpenParams params{};
+        params.codec_format = IMX_VPU_CODEC_FORMAT_H264;
+        params.enable_frame_reordering = 0;  // baseline profile has no B frames: every frame out at once
+        ImxVpuDecReturnCodes r = imx_vpu_dec_open(&vpu, &params, bitstream, onInitialInfo, this);
+        if (r != IMX_VPU_DEC_RETURN_CODE_OK) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] imx_vpu_dec_open: " << imx_vpu_dec_error_string(r);
+            vpu = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    void freeFramebuffers()
+    {
+        for (ImxVpuDMABuffer *b : buffers)
+            imx_vpu_dma_buffer_deallocate(b);
+        buffers.clear();
+        framebuffers.clear();
+    }
+
+    void close()
+    {
+        if (vpu)
+            imx_vpu_dec_close(vpu);
+        freeFramebuffers();
+        if (bitstream)
+            imx_vpu_dma_buffer_deallocate(bitstream);
+        if (loaded)
+            imx_vpu_dec_unload();
+        *this = Decoder();
+    }
+};
+
+// SPS (7) and PPS (8) only: the phone's codec configuration, sent on its own before the first frame
+bool onlyParameterSets(const std::vector<uint8_t> &d)
+{
+    bool any = false;
+    for (size_t i = 0; i + 3 < d.size(); i++)
+        if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1) {
+            int type = d[i + 3] & 0x1f;
+            if (type != 7 && type != 8)
+                return false;
+            any = true;
+        }
+    return any;
+}
+
+}  // namespace
+
+VideoDisplay::VideoDisplay(Pointer capture, TouchSink touch) : capture_(std::move(capture)), touch_(std::move(touch)) {}
+
+VideoDisplay::~VideoDisplay()
+{
+    stop();
+}
+
+bool VideoDisplay::init()
+{
+    if (capture_)
+        capture_->init();
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (thread_.joinable())
+        return true;
+    stopping_ = false;
+    queue_.clear();
+    thread_ = std::thread(&VideoDisplay::run, this);
+    return true;
+}
+
+void VideoDisplay::write(aasdk::messenger::Timestamp::ValueType timestamp, const aasdk::common::DataConstBuffer &buffer)
+{
+    if (capture_)
+        capture_->write(timestamp, buffer);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // the phone does not wait for the decoder (each frame is acked at once): a decode thread stuck for 10 s would
+        // fill the RAM. shortcut: dropped frames spoil the picture until the next IDR (the phone sends one only at
+        // the start), but it is lost by then anyway; a stall here needs looking into (log line below).
+        if (queue_.size() >= 300) {
+            OPENAUTO_LOG(error) << "[nachmi-aa] video decoder stalled: " << queue_.size() << " frames dropped";
+            queue_.clear();
+        }
+        queue_.emplace_back(buffer.cdata, buffer.cdata + buffer.size);
+    }
+    wake_.notify_one();
+}
+
+void VideoDisplay::stop()
+{
+    if (capture_)
+        capture_->stop();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable() && thread_.get_id() != std::this_thread::get_id())
+        thread_.join();
+}
+
+bool VideoDisplay::touchInVideo()
+{
+    static const bool video = std::getenv("NACHMI_AA_TOUCH") && std::strcmp(std::getenv("NACHMI_AA_TOUCH"), "video") == 0;
+    return video;
+}
+
+QRect VideoDisplay::touchscreen()
+{
+    return touchInVideo() ? QRect(0, 0, kVideoWidth, kVideoHeight) : QRect(0, 0, width(), kHeight);
+}
+
+sink::VideoFrameRateType VideoDisplay::getVideoFPS() const { return sink::VIDEO_FPS_30; }
+sink::VideoCodecResolutionType VideoDisplay::getVideoResolution() const { return sink::VIDEO_1920x1080; }
+
+size_t VideoDisplay::getScreenDPI() const
+{
+    const char *dpi = std::getenv("NACHMI_AA_DPI");
+    return dpi && std::atoi(dpi) > 0 ? std::atoi(dpi) : 240;
+}
+
+void VideoDisplay::run()
+{
+    Touch touch{ touch_, {} };
+    Wayland wl;
+    wl.touch = &touch;
+    Gles gl;
+    Decoder dec;
+    // tests: NACHMI_AA_NOGL=1 skips EGL (decode only), NACHMI_AA_NOVPU=1 skips the decoder (frames dropped)
+    auto flag = [](const char *name) { return std::getenv(name) && std::strcmp(std::getenv(name), "1") == 0; };
+    const bool noGl = flag("NACHMI_AA_NOGL"), noVpu = flag("NACHMI_AA_NOVPU");
+    bool up = wl.open() && (noGl || gl.open(wl)) && (noVpu || dec.open());
+    if (!up)
+        OPENAUTO_LOG(error) << "[VideoDisplay] not shown; frames are dropped";
+    // NACHMI_AA_NODRAW=1: decode only (tests: tells the decoder's problems from the drawing's)
+    const bool noDraw = flag("NACHMI_AA_NODRAW") || noGl;
+    bool place = up && std::getenv("NACHMI_AA_PLACE") && std::strcmp(std::getenv("NACHMI_AA_PLACE"), "1") == 0;
+
+    ImxVpuFramebuffer *shown = nullptr;  // on the screen now: back to the VPU once the next one is
+    std::vector<uint8_t> config;         // SPS/PPS, given to the VPU with the next frame
+    size_t decoded = 0, drawn = 0, errors = 0;
+    double decodeMs = 0;
+
+    for (;;) {
+        std::vector<uint8_t> frame;
+        bool more;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            // touches come between frames too: look at the compositor at least every 10 ms
+            // (system_clock: a steady_clock wait needs pthread_cond_clockwait, glibc 2.30; the unit has 2.18)
+            wake_.wait_until(lock, std::chrono::system_clock::now() + std::chrono::milliseconds(10),
+                             [this] { return stopping_ || !queue_.empty(); });
+            if (stopping_)
+                break;
+            if (queue_.empty()) {
+                lock.unlock();
+                if (up)
+                    wl.pump();
+                continue;
+            }
+            frame = std::move(queue_.front());
+            queue_.pop_front();
+            more = !queue_.empty();
+        }
+        if (!up)
+            continue;
+        wl.pump();
+        if (noVpu)
+            continue;
+        if (decoded == 0)
+            OPENAUTO_LOG(info) << "[VideoDisplay] decoding " << frame.size() << " bytes, first NAL type "
+                               << (frame.size() > 4 ? frame[4] & 0x1f : -1);
+        if (onlyParameterSets(frame)) {
+            config.insert(config.end(), frame.begin(), frame.end());
+            continue;
+        }
+        if (!config.empty()) {
+            frame.insert(frame.begin(), config.begin(), config.end());
+            config.clear();
+        }
+
+        ImxVpuEncodedFrame in{};
+        in.data = frame.data();
+        in.data_size = frame.size();
+        unsigned int output = 0;
+        auto t0 = std::chrono::steady_clock::now();
+        imx_vpu_dec_set_codec_data(dec.vpu, nullptr, 0);
+        ImxVpuDecReturnCodes r = imx_vpu_dec_decode(dec.vpu, &in, &output);
+        decodeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (r != IMX_VPU_DEC_RETURN_CODE_OK) {
+            if (errors++ < 10)
+                OPENAUTO_LOG(error) << "[VideoDisplay] decode: " << imx_vpu_dec_error_string(r);
+            continue;
+        }
+        if (output & IMX_VPU_DEC_OUTPUT_CODE_VIDEO_PARAMS_CHANGED)
+            OPENAUTO_LOG(error) << "[VideoDisplay] stream parameters changed (not handled)";
+        if (!(output & IMX_VPU_DEC_OUTPUT_CODE_DECODED_FRAME_AVAILABLE))
+            continue;
+        ImxVpuRawFrame raw;
+        imx_vpu_dec_get_decoded_frame(dec.vpu, &raw);
+        if (decoded++ == 0)
+            OPENAUTO_LOG(info) << "[VideoDisplay] first frame decoded";
+        if (more || noDraw) {  // behind: show only the newest
+            imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, raw.framebuffer);
+        } else {
+            uint8_t *virt = imx_vpu_dma_buffer_map(raw.framebuffer->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
+            gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(raw.framebuffer->dma_buffer),
+                    raw.framebuffer->y_stride, dec.sizes.aligned_frame_height);
+            imx_vpu_dma_buffer_unmap(raw.framebuffer->dma_buffer);
+            if (shown)
+                imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, shown);
+            shown = raw.framebuffer;
+            if (drawn++ == 0) {
+                OPENAUTO_LOG(info) << "[VideoDisplay] first frame on the screen";
+                if (place)
+                    wl.place();
+            }
+        }
+        if (decoded % 300 == 0)
+            OPENAUTO_LOG(info) << "[VideoDisplay] " << decoded << " decoded, " << drawn << " drawn, "
+                               << decodeMs / decoded << " ms per decode";
+    }
+
+    OPENAUTO_LOG(info) << "[VideoDisplay] stop: " << decoded << " decoded, " << drawn << " drawn";
+    gl.close();
+    dec.close();
+    wl.close();
+}
+
