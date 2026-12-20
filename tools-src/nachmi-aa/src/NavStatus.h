@@ -63,6 +63,7 @@ public:
     // The pure parts, for the self-check in main.cpp: an old turn event's maneuver, a 1.7 step's lanes
     static int maneuverOf(const aap_protobuf::service::navigationstatus::message::NavigationNextTurnEvent &turn);
     static std::string lanesOf(const aap_protobuf::service::navigationstatus::message::NavigationStep &step);
+    static int metresOf(const aap_protobuf::service::navigationstatus::message::NavigationDistance &d);
     static bool selfCheck();
 
 private:

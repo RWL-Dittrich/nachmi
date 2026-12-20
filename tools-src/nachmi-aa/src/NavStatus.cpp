@@ -213,18 +213,39 @@ void NavStatusService::onNavigationState(const nav::NavigationState &s)
     channel_->receive(shared_from_this());
 }
 
+// Metres from the distance as the phone shows it, when it sends no metres (car 2026-12-20, a depart step: "0", unit
+// METERS, no metres); -1 when that is not a number either
+int NavStatusService::metresOf(const nav::NavigationDistance &d)
+{
+    if (d.has_meters())
+        return d.meters();
+    char *end = nullptr;
+    const double v = std::strtod(d.display_value().c_str(), &end);
+    if (d.display_value().empty() || *end)
+        return -1;
+    using D = nav::NavigationDistance;
+    switch (d.display_units()) {
+    case D::METERS: return int(v + 0.5);
+    case D::KILOMETERS: case D::KILOMETERS_P1: return int(v * 1000 + 0.5);
+    case D::MILES: case D::MILES_P1: return int(v * 1609.344 + 0.5);
+    case D::FEET: return int(v * 0.3048 + 0.5);
+    case D::YARDS: return int(v * 0.9144 + 0.5);
+    default: return -1;
+    }
+}
+
 void NavStatusService::onCurrentPosition(const nav::NavigationCurrentPosition &p)
 {
     if (p.has_step_distance()) {
         const auto &d = p.step_distance();
-        now_.distance = d.distance().has_meters() ? d.distance().meters() : -1;
+        now_.distance = metresOf(d.distance());
         now_.distanceText = d.distance().display_value();
         now_.unit = d.distance().display_units();
         now_.stepSeconds = d.has_time_to_step_seconds() ? d.time_to_step_seconds() : -1;
     }
     if (p.destination_distances_size() > 0) {
         const auto &d = p.destination_distances(0);
-        now_.destMeters = d.distance().has_meters() ? d.distance().meters() : -1;
+        now_.destMeters = metresOf(d.distance());
         now_.eta = d.estimated_time_at_arrival();
         now_.etaSeconds = d.has_time_to_arrival_seconds() ? d.time_to_arrival_seconds() : -1;
     }
@@ -282,6 +303,17 @@ bool NavStatusService::selfCheck()
     lane->add_lane_directions()->set_shape(nav::NavigationLane::LaneDirection::NORMAL_RIGHT);
     ok = ok && lanesOf(step) == "1|1*+5";
     ok = ok && fromE3(1500) == "1.5" && fromE3(200000) == "200";
+    nav::NavigationDistance dist;
+    dist.set_display_value("0");
+    dist.set_display_units(nav::NavigationDistance::METERS);
+    ok = ok && metresOf(dist) == 0;
+    dist.set_display_value("1.2");
+    dist.set_display_units(nav::NavigationDistance::KILOMETERS_P1);
+    ok = ok && metresOf(dist) == 1200;
+    dist.set_display_value("");
+    ok = ok && metresOf(dist) == -1;
+    dist.set_meters(450);
+    ok = ok && metresOf(dist) == 450;
     NavFields f;
     f.status = "active";
     f.road = "x\ny";

@@ -140,11 +140,14 @@ void ClusterVideoService::fillFeatures(aap_protobuf::service::control::message::
     config->set_height_margin(layout_.heightMargin);
     config->set_density(layout_.density);
     auto *ui = config->mutable_ui_config();
-    auto *insets = ui->mutable_content_insets();
-    insets->set_top(layout_.insetTop);
-    insets->set_bottom(layout_.insetBottom);
-    insets->set_left(layout_.insetLeft);
-    insets->set_right(layout_.insetRight);
+    // content and stable content insets alike: with the content insets alone Google Maps put its maneuver card at the
+    // picture's left edge, under the cluster's own range gauge (car 2026-12-20)
+    for (auto *insets : { ui->mutable_content_insets(), ui->mutable_stable_content_insets() }) {
+        insets->set_top(layout_.insetTop);
+        insets->set_bottom(layout_.insetBottom);
+        insets->set_left(layout_.insetLeft);
+        insets->set_right(layout_.insetRight);
+    }
     ui->set_ui_theme(static_cast<aap_protobuf::service::media::shared::message::UiTheme>(layout_.theme));
     OPENAUTO_LOG(info) << "[nachmi-aa] cluster display offered: 800x480, " << layout_.text();
 }
