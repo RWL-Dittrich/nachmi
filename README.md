@@ -213,7 +213,8 @@ mount -o remount,rw "$M"; echo on >"$M/nachmi-boot/autostart"; sh "$M/nachmi-ins
 `nachmi/` (a release has none: the defaults); to keep the ones on the unit, copy them onto the stick before step 6:
 `mount -o remount,rw "$M"; cp /Data/mnt-wt/nachmi/conf/* "$M/nachmi/" 2>/dev/null`.
 
-If your unit has the vendor's script loader (`nacap-loader`), it runs `nachmi-install.cmd` by itself when the stick
+If you have put the custom script loader `nacap-loader` on your unit (it is not part of the vendor firmware; see
+`how-to-interact-with-unit.md`), it runs `nachmi-install.cmd` by itself when the stick
 goes in (it blinks 3 times, then 5) and renames it to `nachmi-install.done`; then only read `NACHMI-INSTALL.log`.
 
 To go back: `nachmi-off`, see [Going back and reading the logs](#going-back-and-reading-the-logs).
@@ -248,7 +249,7 @@ Auto (`tools-src/nachmi-aa`) in place of the vendor daemon. The settings files a
 `SETTINGS=<folder>` replaces them with the files in that folder (the same files as the stick's `nachmi/`,
 `how-to-interact-with-unit.md`).
 
-### From a USB stick only (units with the script loader, no SSH)
+### From a USB stick only (units with the custom script loader, no SSH)
 
 **Step 1. Fill the stick** from the source (`DRIVE=E:` for another drive letter):
 
@@ -256,7 +257,7 @@ Auto (`tools-src/nachmi-aa`) in place of the vendor daemon. The settings files a
 AUTOSTART=on bootstart/stick-push.sh nachmi-install
 ```
 
-**Step 2. Put the stick in the car** with the unit on. The vendor's script loader runs the install.
+**Step 2. Put the stick in the car** with the unit on. The script loader (`nacap-loader`, not part of the vendor firmware) runs the install.
 
 **Step 3. Wait for the blinks.** The screen blinks 5 times when done, 2 slow blinks when it failed. Either way the log
 is `NACHMI-INSTALL.log` on the stick.

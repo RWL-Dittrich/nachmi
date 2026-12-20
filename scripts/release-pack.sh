@@ -35,7 +35,8 @@ The easiest way: a USB stick and SSH (root on the unit).
 
 From a computer instead (no stick):  ./ssh-install.sh root@<unit address>
                                      AUTOSTART=on ./ssh-install.sh root@<unit address>     our HMI from the next boot
-With the vendor's script loader (no SSH): the stick alone runs nachmi-install.cmd when it goes in.
+With the custom script loader nacap-loader (not part of the vendor firmware; no SSH): the stick alone runs
+nachmi-install.cmd when it goes in.
 EOF
 [ ! -d "$P/extras/aa" ] || cat >>"$P/INSTALL.txt" <<EOF
 

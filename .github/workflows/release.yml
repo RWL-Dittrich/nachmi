@@ -78,6 +78,8 @@ jobs:
           AA_NOTE="Our own Android Auto (in place of the vendor's daemon, optional): extras/aa."
           # CHANGELOG.md holds only the changes since the last release; without its heading
           tail -n +2 CHANGELOG.md >notes.md
-          printf '\nBuilt from %s. Install: INSTALL.txt in the zip, or the README'"'"'s Install on the unit. %s\n' \
-            "$GITHUB_SHA" "$AA_NOTE" >>notes.md
+          # the README as it was at this commit, so the steps match the zip
+          RM="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md"
+          printf '\nBuilt from %s. Read the [README](%s) first. Install: INSTALL.txt in the zip, or [Install on the unit](%s#install-on-the-unit) in the README. %s\n' \
+            "$GITHUB_SHA" "$RM" "$RM" "$AA_NOTE" >>notes.md
           gh release create "$V" "dist/nachmi-$V.zip" --target "$GITHUB_SHA" --title "nachmi $V" --notes-file notes.md
