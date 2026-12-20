@@ -41,6 +41,7 @@
 #include "settings/SystemStore.h"
 #include "projection/ProjectionScreen.h"
 #include "projection/OwnAndroidAuto.h"
+#include "projection/ClusterNav.h"
 #include "projection/VendorAndroidAuto.h"
 #include "projection/VendorBootConfig.h"
 #include "projection/VendorCarPlay.h"
@@ -77,7 +78,7 @@ int main(int argc, char **argv)
 {
     if (qEnvironmentVariableIsSet("NACHMI_SELFTEST"))  // test/climate-check.sh
         return climateSelfTest() | radio::radioSelfTest() | cameraFillSelfTest() | bootConfigSelfTest()
-               | LogDump::selfTest() | DriverDisplay::selfTest() | PanelRate::selfTest();
+               | LogDump::selfTest() | DriverDisplay::selfTest() | PanelRate::selfTest() | ClusterNav::selfTest();
     bool directTouch = DirectTouch::wanted();
     if (directTouch)
         qputenv("QT_QPA_GENERIC_PLUGINS", QByteArray("evdevtouch:") + DirectTouch::kDevice);
@@ -109,6 +110,12 @@ int main(int argc, char **argv)
     else if (writes == "none")
         writes.clear();
     CarOrders orders(sensors, writes);
+    // the phone's turns to the cluster's navigation widget (ADR-0022): with car writes on by default or "all", or an
+    // id list that names 91 (guidance on); NACHMI_CLUSTER_NAV picks the message families
+    const QByteArray asked = qgetenv("NACHMI_WRITES");
+    const bool navWrites = asked.isEmpty() ? !qEnvironmentVariableIsSet("NACHMI_HEADLESS")
+                                           : asked == "all" || asked.split(',').contains("91");
+    ClusterNav clusterNav(navWrites, NavExport::families(qgetenv("NACHMI_CLUSTER_NAV")));
     VehicleSettings vehicle(sensors, writes);  // Car settings, and the units in System settings
     sensors.addSlowIds(vehicle.ids());  // settings: once a second, and at once after a write
     ReverseCamera camera;  // the reverse camera's page (main.qml) over parkaid's picture
@@ -149,6 +156,12 @@ int main(int argc, char **argv)
     VendorAndroidAuto androidAuto(projection, aapAudio);
     projection.addSource(&carPlay);
     projection.addSource(&ownAndroidAuto);
+    // the cluster's view, for the phone's map on it (only nachmi-aa uses it)
+    sensors.addIds({ OwnAndroidAuto::kClusterViewId });
+    QObject::connect(&sensors, &SensorReader::values, [&ownAndroidAuto](const QHash<int, int> &v) {
+        if (v.contains(OwnAndroidAuto::kClusterViewId))
+            ownAndroidAuto.setClusterView(v.value(OwnAndroidAuto::kClusterViewId));
+    });
     projection.addSource(&androidAuto);
 
     // Day/night for the projections (notes/projection-night-mode.md): nachmi-aa's SensorService sends night mode while

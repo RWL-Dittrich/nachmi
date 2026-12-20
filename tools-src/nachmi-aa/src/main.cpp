@@ -10,9 +10,18 @@
 //                               /tmp/nachmi-aa-keys; created here): next, previous, playpause, call, voice (assistant), hide, show,
 //                               quit (car off: end the session, then idle), resume (car on: wait for a phone again),
 //                               size <width> (1632, 1344 or 1920: the picture's width from the next session; ends a
-//                               running session with another width)
+//                               running session with another width), cluster-view <n> (the cluster's view, signal 774:
+//                               0 none, 1 full map, 2 pop-up, 3 window; ClusterPipe.h)
 //              NACHMI_AA_MEDIA  file for what the phone plays, read by our HMI (default /tmp/nachmi-aa-media; MediaStatus.h)
 //              NACHMI_AA_BTADDR the car's Bluetooth address sent to the phone (default: /sys/class/net/conti_pan/address)
+//              NACHMI_AA_CLUSTER what the instrument cluster gets from the phone: "on" (default) = the turns (NavStatus.h)
+//                               and the map picture (ClusterVideo.h), "turns" = the turns only, "off" = nothing (the
+//                               phone is told of neither, protocol 1.6 as before)
+//              NACHMI_AA_MINOR  the protocol minor version asked for (default 7 with the cluster, else 6; 1.7 makes
+//                               the phone send lanes and arrival)
+//              NACHMI_AA_CLUSTER_UI the layout the phone draws the cluster's map for, and the cluster's views (ClusterVideo.h)
+//              NACHMI_AA_WMLIB  the vendor window manager's client library (default /usr/lib/libWindowManagerLib.so)
+//              NACHMI_AA_NAV    file for the phone's turns, read by our HMI (default /tmp/nachmi-aa-nav; NavStatus.h)
 #include <iostream>
 #include <aasdk/USB/AOAPDevice.hpp>
 #include <aasdk/USB/AccessoryModeQueryChainFactory.hpp>
@@ -40,6 +49,11 @@
 #include <f1x/openauto/autoapp/Service/InputSource/InputSourceService.hpp>
 #include <f1x/openauto/autoapp/Service/Bluetooth/BluetoothService.hpp>
 #include "MediaStatus.h"
+#include "NavStatus.h"
+#include "ClusterVideo.h"
+#include "ClusterPipe.h"
+#include <csignal>
+#include <aasdk/Version.hpp>
 #include "UsbHub.h"
 #include <atomic>
 #include <cstdio>
@@ -62,6 +76,12 @@
 namespace oa = f1x::openauto::autoapp;
 
 static std::string qgetenvDefault(const char *name) { const char *v = std::getenv(name); return v ? v : ""; }
+// NACHMI_AA_CLUSTER: on, turns or off (anything else is on)
+static std::string cluster()
+{
+    const std::string c = qgetenvDefault("NACHMI_AA_CLUSTER");
+    return c == "turns" || c == "off" ? c : "on";
+}
 namespace sink = aap_protobuf::service::media::sink::message;
 
 // The car's Bluetooth for the AA Bluetooth channel: with its address the phone links HFP (calls) to the car, as under
@@ -842,6 +862,13 @@ private:
             services.emplace_back(std::make_shared<oa::service::bluetooth::BluetoothService>(
                 io_, messenger, std::make_shared<CarBluetoothDevice>()));
             services.emplace_back(std::make_shared<MediaStatusService>(io_, messenger));  // now playing for our HMI
+            if (cluster() != "off")
+                services.emplace_back(std::make_shared<NavStatusService>(io_, messenger));  // turns for the cluster
+            if (cluster() == "on") {  // the phone's map for the cluster, in the part of the frame the cluster shows
+                const ClusterLayout layout = ClusterLayout::fromEnvironment();
+                services.emplace_back(std::make_shared<ClusterVideoService>(
+                    io_, messenger, std::make_shared<ClusterPipe>(layout), layout));
+            }
             entity_ = std::make_shared<oa::service::AndroidAutoEntity>(
                 io_, cryptor, transport, messenger, nullptr, std::move(services),
                 std::make_shared<oa::service::Pinger>(io_, 5000));
@@ -911,6 +938,7 @@ static void readKeys(std::string path, std::shared_ptr<App> app)
         else if (line == "quit") app->quit();
         else if (line == "resume") app->resume();
         else if (line.compare(0, 5, "size ") == 0) app->setWidth(std::atoi(line.c_str() + 5));
+        else if (line.compare(0, 13, "cluster-view ") == 0) ClusterPipe::setView(std::atoi(line.c_str() + 13));
         else OPENAUTO_LOG(info) << "[nachmi-aa] keys: unknown '" << line << "'";
         line.clear();
     }
@@ -953,7 +981,7 @@ static int playTestFile(const char *path)
     return 0;
 }
 
-int main()
+int main(int argc, char **argv)
 {
     // the log is a file on the unit: flush every line so a session can be followed live over SSH
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -962,12 +990,22 @@ int main()
     bool debug = qgetenvDefault("NACHMI_AA_DEBUG") == "1";
     boost::log::core::get()->set_filter(boost::log::trivial::severity >= (debug ? boost::log::trivial::debug : boost::log::trivial::info));
     aasdk::common::ModernLogger::getInstance().setLevel(debug ? aasdk::common::LogLevel::DEBUG : aasdk::common::LogLevel::INFO);
+    // the cluster's picture, started by ClusterPipe (before the files below: those are the session's)
+    if (argc > 1 && std::strcmp(argv[1], "cluster") == 0)
+        return runCluster();
     // a session that died with us left its song behind
     std::remove(MediaStatusService::path().c_str());
     std::remove((MediaStatusService::path() + "-art").c_str());
     bool mediaOk = MediaStatusService::format("playing", "a\nb", "c", "", 200, 3, 1)
                    == "state=playing\nsong=a b\nartist=c\nalbum=\nduration=200\nposition=3\nart=1\n";
     OPENAUTO_LOG(info) << "[nachmi-aa] media self-check " << (mediaOk ? "ok" : "FAILED");
+    std::remove(NavStatusService::path().c_str());
+    OPENAUTO_LOG(info) << "[nachmi-aa] navigation self-check " << (NavStatusService::selfCheck() ? "ok" : "FAILED");
+    OPENAUTO_LOG(info) << "[nachmi-aa] cluster layout self-check " << (ClusterLayout::selfCheck() ? "ok" : "FAILED");
+    OPENAUTO_LOG(info) << "[nachmi-aa] cluster pipe self-check " << (ClusterPipe::selfCheck() ? "ok" : "FAILED");
+    const std::string minor = qgetenvDefault("NACHMI_AA_MINOR");
+    aasdk::setProtocolMinor(minor == "6" || minor == "7" ? std::stoi(minor) : cluster() == "off" ? 6 : 7);
+    OPENAUTO_LOG(info) << "[nachmi-aa] cluster: " << cluster() << ", protocol 1." << aasdk::protocolMinor();
     OPENAUTO_LOG(info) << "[nachmi-aa] audio catch-up self-check " << (LiveCatchUp::selfCheck() ? "ok" : "FAILED");
     OPENAUTO_LOG(info) << "[nachmi-aa] USB port rebind self-check " << (UsbHub::selfCheck() ? "ok" : "FAILED");
     OPENAUTO_LOG(info) << "[nachmi-aa] USB sysfs list self-check " << (UsbHub::sysfsSelfCheck() ? "ok" : "FAILED");
@@ -983,6 +1021,7 @@ int main()
     OPENAUTO_LOG(info) << "[nachmi-aa] send-after-end self-check " << (sendOk ? "ok" : "FAILED");
     if (std::getenv("NACHMI_AA_TEST"))
         return playTestFile(std::getenv("NACHMI_AA_TEST"));
+    std::signal(SIGPIPE, SIG_IGN);  // the cluster process gone: its pipe's write fails instead of killing us
     const char *video = std::getenv("NACHMI_AA_VIDEO") ? std::getenv("NACHMI_AA_VIDEO") : "";
 
     libusb_context *usbContext = nullptr;

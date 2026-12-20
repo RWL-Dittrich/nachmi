@@ -5,7 +5,7 @@
 # Runs the installed HMI (/Data/mnt-wt/nachmi/current/, copied to /tmp/nachmi-boot first so an install cannot change
 # it underneath) with NACHMI_BOOT=1, plus our own Android Auto when installed (current/aa/). Settings: the same flag
 # files as nachmi/ on the stick, in /Data/mnt-wt/nachmi/conf/ (writes, touch, media, opaque, cp-1280, camera-place,
-# camera-z, camera-noshow, nofill; cam-off is read by gate.sh). shortcut: read here and in nachmi.cmd separately; share them when nachmi.cmd is
+# camera-z, camera-noshow, nofill, aa-cluster, aa-cluster-ui, cluster-nav; cam-off is read by gate.sh). shortcut: read here and in nachmi.cmd separately; share them when nachmi.cmd is
 # reworked (it is in use, ADR-0017 phase 2 left it alone).
 #
 # Way back to the vendor HMI, for the rest of this drive (restore()):
@@ -263,6 +263,12 @@ TOUCH=$(flag touch)
 [ -f "$CONF/camera-noshow" ] && export NACHMI_CAMERA_SHOW=off
 [ -s "$CONF/camera-place" ] && export NACHMI_CAMERA_PLACE="$(flag camera-place)"
 [ -s "$CONF/camera-z" ] && export NACHMI_CAMERA_Z="$(flag camera-z)"
+# what nachmi-aa gives the instrument cluster (on, turns, off) and the layout the phone draws its map for (words
+# "name=number", tools-src/nachmi-aa/src/ClusterVideo.h; spaces kept)
+[ -s "$CONF/aa-cluster" ] && export NACHMI_AA_CLUSTER="$(flag aa-cluster)"
+[ -s "$CONF/aa-cluster-ui" ] && export NACHMI_AA_CLUSTER_UI="$(tr -d '\r\n' <"$CONF/aa-cluster-ui")"
+# which of the cluster widget's message families our HMI sends the turns in (infonav,zoom,rosace,nav2; default all)
+[ -s "$CONF/cluster-nav" ] && export NACHMI_CLUSTER_NAV="$(flag cluster-nav)"
 log "touch: ${TOUCH:-direct}, media: ${NACHMI_MEDIA:-off}"
 
 # The CarPlay daemon's side of the system bus, to cp-bus.log (tools-src/dbuslog, listen only; in current/ when the HMI

@@ -88,9 +88,20 @@ void OwnAndroidAuto::start()
         appeared();
 }
 
+void OwnAndroidAuto::setClusterView(int view)
+{
+    if (view == clusterView)
+        return;
+    clusterView = view;
+    log(QString("cluster view %1").arg(view));
+    sendKey(QByteArray("cluster-view ").append(QByteArray::number(view)).constData());
+}
+
 void OwnAndroidAuto::appeared()
 {
     log("session started");
+    if (clusterView >= 0)  // nachmi-aa may have restarted since
+        sendKey(QByteArray("cluster-view ").append(QByteArray::number(clusterView)).constData());
     screen.setAndroidAuto("connected");
     audio.sessionStarted();
     audio.routeMedia();

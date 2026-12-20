@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <dlfcn.h>
+#include <type_traits>
 #include <poll.h>
 
 namespace sink = aap_protobuf::service::media::sink::message;
@@ -166,7 +168,7 @@ struct Wayland {
             w->ivi = bind(wl_ivi_interface);
         if (!w->shell && std::strcmp(iface, wl_ivi_shell_interface.name) == 0)
             w->shell = bind(wl_ivi_shell_interface);
-        if (!w->seat && std::strcmp(iface, wl_seat_interface.name) == 0) {
+        if (!w->seat && w->touch && std::strcmp(iface, wl_seat_interface.name) == 0) {  // no touch: no seat
             w->seat = bind(wl_seat_interface);  // v1: capabilities only
             static void (*listener[])(void) = { (void (*)(void))onSeatCapabilities };
             wl_proxy_add_listener(w->seat, listener, w);
@@ -186,7 +188,7 @@ struct Wayland {
     }
     static void onGlobalRemove(void *, wl_proxy *, uint32_t) {}
 
-    bool open()
+    bool open(const VideoDisplay::View &view)
     {
         setenv("WL_SEAT_FILTER", "2", 0);  // the vendor libwayland-client then only shows seat 2 (Handwriting)
         display = wl_display_connect(nullptr);
@@ -200,7 +202,7 @@ struct Wayland {
         wl_proxy_add_listener(registry, listener, this);
         wl_display_roundtrip(display);
         wl_display_roundtrip(display);  // the seat's capabilities
-        if (!touchDevice)
+        if (!touchDevice && touch)
             OPENAUTO_LOG(error) << "[VideoDisplay] no touch seat";
         if (!compositor || !ivi) {
             OPENAUTO_LOG(error) << "[VideoDisplay] compositor offers no wl_compositor or wl_ivi";
@@ -208,8 +210,8 @@ struct Wayland {
         }
         surface = wl_proxy_marshal_constructor(compositor, 0 /* create_surface */, &wl_surface_interface, (void *)0);
         // the compositor manages (and our HMI places) only surfaces registered under a name
-        wl_proxy_marshal(ivi, 0 /* register_surface */, surface, VideoDisplay::kSurfaceName);
-        window = wl_egl_window_create(surface, VideoDisplay::width(), VideoDisplay::kHeight);
+        wl_proxy_marshal(ivi, 0 /* register_surface */, surface, view.surface);
+        window = wl_egl_window_create(surface, view.width, view.height);
         return window != nullptr;
     }
 
@@ -271,8 +273,11 @@ struct Gles {
     TexDirectVIVMap texMap = nullptr;
     TexDirectInvalidateVIV texInvalidate = nullptr;
 
-    bool open(Wayland &wl)
+    VideoDisplay::View view;
+
+    bool open(Wayland &wl, const VideoDisplay::View &v)
     {
+        view = v;
         display = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(wl.display));
         EGLint major = 0, minor = 0;
         if (display == EGL_NO_DISPLAY || !eglInitialize(display, &major, &minor)) {
@@ -295,13 +300,35 @@ struct Gles {
             OPENAUTO_LOG(error) << "[VideoDisplay] EGL context/surface failed: 0x" << std::hex << eglGetError();
             return false;
         }
+        return setup();
+    }
+
+    // An EGL display, surface and context made elsewhere (the window manager's, on the cluster)
+    bool adopt(EGLDisplay d, EGLSurface s, EGLContext c, const VideoDisplay::View &v)
+    {
+        view = v;
+        display = d;
+        surface = s;
+        context = c;
+        adopted = true;
+        if (!eglMakeCurrent(display, surface, surface, context)) {
+            OPENAUTO_LOG(error) << "[VideoDisplay] eglMakeCurrent on the cluster: 0x" << std::hex << eglGetError();
+            return false;
+        }
+        return setup();
+    }
+
+    bool adopted = false;  // not ours to destroy
+
+    bool setup()
+    {
         texMap = reinterpret_cast<TexDirectVIVMap>(eglGetProcAddress("glTexDirectVIVMap"));
         texInvalidate = reinterpret_cast<TexDirectInvalidateVIV>(eglGetProcAddress("glTexDirectInvalidateVIV"));
         if (!texMap || !texInvalidate) {
             OPENAUTO_LOG(error) << "[VideoDisplay] no glTexDirectVIVMap";
             return false;
         }
-        OPENAUTO_LOG(info) << "[VideoDisplay] EGL " << major << "." << minor << ", " << glGetString(GL_RENDERER);
+        OPENAUTO_LOG(info) << "[VideoDisplay] EGL " << eglQueryString(display, EGL_VERSION) << ", " << glGetString(GL_RENDERER);
 
         const char *vs = "attribute vec2 pos; attribute vec2 uv; varying vec2 v;\n"
                          "void main() { gl_Position = vec4(pos, 0.0, 1.0); v = uv; }\n";
@@ -329,23 +356,37 @@ struct Gles {
         glUniform1i(glGetUniformLocation(program, "tex"), 0);
         glGenTextures(1, &texture);
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);  // 1:1, no scaling
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glViewport(0, 0, VideoDisplay::width(), VideoDisplay::kHeight);
+        // the main picture is 1:1; the cluster's smaller views are scaled
+        const GLint filter = adopted ? GL_LINEAR : GL_NEAREST;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+        glViewport(0, 0, view.width, view.height);
         return glGetError() == GL_NO_ERROR;
     }
 
-    // Draws the middle width() x kHeight of a decoded I420 frame (stride x height pixels in memory), 1:1.
+    // Draws the view's part of a decoded I420 frame (stride x height pixels in memory), 1:1.
     void draw(uint8_t *virt, imx_vpu_phys_addr_t phys, unsigned stride, unsigned height)
     {
+        draw(virt, phys, stride, height, ClusterLayout::Rect{ view.x, view.y, view.width, view.height },
+             ClusterLayout::Rect{ 0, 0, view.width, view.height }, false);
+    }
+
+    // Draws src of the frame into dst of the surface (GL coordinates); clear: the rest of the surface black first
+    void draw(uint8_t *virt, imx_vpu_phys_addr_t phys, unsigned stride, unsigned height, const ClusterLayout::Rect &src,
+              const ClusterLayout::Rect &dst, bool clear)
+    {
+        if (clear) {
+            glViewport(0, 0, view.width, view.height);
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glViewport(dst.x, dst.y, dst.w, dst.h);
         GLvoid *logical = virt;
         GLuint physical = static_cast<GLuint>(phys);
         texMap(GL_TEXTURE_2D, stride, height, GL_VIV_I420, &logical, &physical);
         texInvalidate(GL_TEXTURE_2D);
-        const float x0 = float((VideoDisplay::kVideoWidth - VideoDisplay::width()) / 2) / stride;
-        const float x1 = x0 + float(VideoDisplay::width()) / stride;
-        const float y0 = float((VideoDisplay::kVideoHeight - VideoDisplay::kHeight) / 2) / height;
-        const float y1 = y0 + float(VideoDisplay::kHeight) / height;
+        const float x0 = float(src.x) / stride, x1 = x0 + float(src.w) / stride;
+        const float y0 = float(src.y) / height, y1 = y0 + float(src.h) / height;
         const GLfloat pos[] = { -1, -1, 1, -1, -1, 1, 1, 1 };
         const GLfloat uv[] = { x0, y1, x1, y1, x0, y0, x1, y0 };  // row 0 of the frame is the top
         glVertexAttribPointer(posAttr, 2, GL_FLOAT, GL_FALSE, 0, pos);
@@ -358,6 +399,12 @@ struct Gles {
 
     void close()
     {
+        if (adopted) {  // the window manager's: only let go of it
+            if (display != EGL_NO_DISPLAY)
+                eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            *this = Gles();
+            return;
+        }
         if (display != EGL_NO_DISPLAY) {
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if (surface != EGL_NO_SURFACE)
@@ -367,6 +414,114 @@ struct Gles {
             eglTerminate(display);
         }
         *this = Gles();
+    }
+};
+
+// The instrument cluster's picture through the vendor window manager (notes/cluster-display.md, path A): we register as
+// its "NAV" client, as the vendor GenKit does (which must not run: the server refuses a second NAV while the first one
+// lives), get its EGL surface on /dev/fb2 (Vivante fbdev, full 800x480) and tell it which graphics mode the cluster's
+// view wants. Its library is the unit's own, opened at run time (nothing of it is in our build).
+struct ClusterSurface {
+    struct EglSet {
+        EGLDisplay dpy;
+        EGLSurface surf;
+        EGLContext ctx;
+    };
+    void *lib = nullptr;
+    int (*clientInit)() = nullptr;
+    int (*registerCallback)(void (*)(int)) = nullptr;
+    int (*registerClient)(const char *) = nullptr;
+    int (*createBg)(EglSet *) = nullptr;
+    int (*setMode)(EGLSurface, int) = nullptr;
+    int (*setVisibility)(EGLSurface, int) = nullptr;
+    void (*clientDeinit)() = nullptr;
+    EglSet egl{ EGL_NO_DISPLAY, EGL_NO_SURFACE, EGL_NO_CONTEXT };
+    int view = -1;  // the view whose mode was set last
+    static std::atomic<bool> &allowed()
+    {
+        static std::atomic<bool> a{ true };  // until the server says otherwise
+        return a;
+    }
+    static void onRendering(int allowedNow)
+    {
+        if (allowed() != (allowedNow != 0))
+            OPENAUTO_LOG(info) << "[cluster] rendering " << (allowedNow ? "allowed" : "not allowed") << " (" << allowedNow << ")";
+        allowed() = allowedNow != 0;
+    }
+
+    bool open()
+    {
+        const char *path = std::getenv("NACHMI_AA_WMLIB") ? std::getenv("NACHMI_AA_WMLIB") : "/usr/lib/libWindowManagerLib.so";
+        lib = dlopen(path, RTLD_NOW);
+        if (!lib) {
+            OPENAUTO_LOG(error) << "[cluster] " << dlerror();
+            return false;
+        }
+        bool all = true;
+        auto get = [&](auto &fn, const char *name) {
+            fn = reinterpret_cast<typename std::remove_reference<decltype(fn)>::type>(dlsym(lib, name));
+            if (!fn) {
+                OPENAUTO_LOG(error) << "[cluster] " << path << " has no " << name;
+                all = false;
+            }
+        };
+        get(clientInit, "WM_ClientInit");
+        get(registerCallback, "WM_RenderingAllowed_RegisterCallback");
+        get(registerClient, "WM_RegisterNewClient");
+        get(createBg, "WM_EGLCreateBGSurface");
+        get(setMode, "WM_SetGraphicsMode");
+        get(setVisibility, "WM_SetVisibility");
+        get(clientDeinit, "WM_ClientDeinit");
+        if (!all)
+            return false;
+        // 2 = the server runs, 1 = the car has no cluster video, 0 = the server is not up yet: up to 20 s
+        int r = 0;
+        for (int i = 0; i < 40 && (r = clientInit()) == 0; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (r != 2) {
+            OPENAUTO_LOG(error) << "[cluster] window manager: " << (r == 1 ? "no cluster video in this car" : "not running")
+                                << " (WM_ClientInit " << r << ")";
+            return false;
+        }
+        registerCallback(onRendering);
+        r = registerClient("NAV");
+        if (r != 2) {
+            OPENAUTO_LOG(error) << "[cluster] window manager refused us as NAV (" << r << "): is GenKit running?";
+            return false;
+        }
+        r = createBg(&egl);
+        if (r != 1 || egl.surf == EGL_NO_SURFACE) {
+            OPENAUTO_LOG(error) << "[cluster] no surface on the cluster (WM_EGLCreateBGSurface " << r << ", EGL 0x"
+                                << std::hex << eglGetError() << ")";
+            return false;
+        }
+        OPENAUTO_LOG(info) << "[cluster] NAV client of the window manager, surface on /dev/fb2";
+        return true;
+    }
+
+    // The cluster's view (774): its graphics mode, then shown or hidden (GenKit's order)
+    void apply(int v)
+    {
+        if (v == view || !setMode)
+            return;
+        view = v;
+        const int mode = ClusterLayout::graphicsMode(v);
+        int a = setMode(egl.surf, mode), b = setVisibility(egl.surf, mode != 0);
+        OPENAUTO_LOG(info) << "[cluster] view " << v << ": graphics mode " << mode << (mode ? ", visible" : ", hidden")
+                           << " (" << a << ", " << b << ")";
+    }
+
+    void close()
+    {
+        if (setVisibility && egl.surf != EGL_NO_SURFACE)
+            setVisibility(egl.surf, 0);  // the server sets the cluster back to idle
+        if (clientDeinit && egl.surf != EGL_NO_SURFACE)
+            clientDeinit();
+        // shortcut: the library stays loaded (its threads may still run until the process ends, which it does
+        // soon after: one cluster process per phone session)
+        *this = ClusterSurface();
+        if (lib)
+            OPENAUTO_LOG(info) << "[cluster] window manager left";
     }
 };
 
@@ -410,8 +565,17 @@ struct Decoder {
         return imx_vpu_dec_register_framebuffers(d->vpu, d->framebuffers.data(), count) == IMX_VPU_DEC_RETURN_CODE_OK;
     }
 
+    // libimxvpuapi counts its users of the VPU without a lock; the main picture and the cluster's open and close on
+    // threads of their own
+    static std::mutex &vpuLock()
+    {
+        static std::mutex m;
+        return m;
+    }
+
     bool open()
     {
+        std::lock_guard<std::mutex> lock(vpuLock());
         if (imx_vpu_dec_load() != IMX_VPU_DEC_RETURN_CODE_OK) {
             OPENAUTO_LOG(error) << "[VideoDisplay] VPU firmware not loaded";
             return false;
@@ -447,6 +611,7 @@ struct Decoder {
 
     void close()
     {
+        std::lock_guard<std::mutex> lock(vpuLock());
         if (vpu)
             imx_vpu_dec_close(vpu);
         freeFramebuffers();
@@ -475,6 +640,19 @@ bool onlyParameterSets(const std::vector<uint8_t> &d)
 }  // namespace
 
 VideoDisplay::VideoDisplay(Pointer capture, TouchSink touch) : capture_(std::move(capture)), touch_(std::move(touch)) {}
+
+VideoDisplay::VideoDisplay(const ClusterLayout &layout, int fps)
+    : fixed_(View{ ClusterLayout::kSurfaceName, ClusterLayout::kWidth, ClusterLayout::kHeight, 0, 0 }), fps_(fps),
+      cluster_(true), layout_(layout)
+{
+}
+
+VideoDisplay::View VideoDisplay::view() const
+{
+    if (fixed_.surface)
+        return fixed_;
+    return View{ kSurfaceName, width(), kHeight, (kVideoWidth - width()) / 2, (kVideoHeight - kHeight) / 2 };
+}
 
 VideoDisplay::~VideoDisplay()
 {
@@ -538,8 +716,11 @@ QRect VideoDisplay::touchscreen()
 
 // 60 fps (owner, 2026-12-20): a 1080p decode takes ~9.5 ms (car run 2026-12-16), well inside 16.7 ms. Smooth only
 // with the panel at 60 Hz (Developer settings, PanelRate); at the vendor's 49.65 Hz some frames are never shown.
-sink::VideoFrameRateType VideoDisplay::getVideoFPS() const { return sink::VIDEO_FPS_60; }
-sink::VideoCodecResolutionType VideoDisplay::getVideoResolution() const { return sink::VIDEO_1920x1080; }
+sink::VideoFrameRateType VideoDisplay::getVideoFPS() const { return fps_ == 30 ? sink::VIDEO_FPS_30 : sink::VIDEO_FPS_60; }
+sink::VideoCodecResolutionType VideoDisplay::getVideoResolution() const
+{
+    return fixed_.surface ? sink::VIDEO_800x480 : sink::VIDEO_1920x1080;
+}
 
 size_t VideoDisplay::getScreenDPI() const
 {
@@ -551,18 +732,24 @@ void VideoDisplay::run()
 {
     Touch touch{ touch_, {} };
     Wayland wl;
-    wl.touch = &touch;
+    wl.touch = touch_ ? &touch : nullptr;
+    const View v = view();  // the main picture's width can change between sessions
     Gles gl;
     Decoder dec;
     // tests: NACHMI_AA_NOGL=1 skips EGL (decode only), NACHMI_AA_NOVPU=1 skips the decoder (frames dropped)
     auto flag = [](const char *name) { return std::getenv(name) && std::strcmp(std::getenv(name), "1") == 0; };
     const bool noGl = flag("NACHMI_AA_NOGL"), noVpu = flag("NACHMI_AA_NOVPU");
-    bool up = wl.open() && (noGl || gl.open(wl)) && (noVpu || dec.open());
+    ClusterSurface cs;
+    if (cluster_)
+        setenv("FB_MULTI_BUFFER", "3", 1);  // as genkit.service: fb2 keeps its memory (three pages, 800x1440)
+    bool up = (cluster_ ? cs.open() && (noGl || gl.adopt(cs.egl.dpy, cs.egl.surf, cs.egl.ctx, v))
+                        : wl.open(v) && (noGl || gl.open(wl, v)))
+              && (noVpu || dec.open());
     if (!up)
         OPENAUTO_LOG(error) << "[VideoDisplay] not shown; frames are dropped";
     // NACHMI_AA_NODRAW=1: decode only (tests: tells the decoder's problems from the drawing's)
     const bool noDraw = flag("NACHMI_AA_NODRAW") || noGl;
-    bool place = up && std::getenv("NACHMI_AA_PLACE") && std::strcmp(std::getenv("NACHMI_AA_PLACE"), "1") == 0;
+    bool place = up && !fixed_.surface && std::getenv("NACHMI_AA_PLACE") && std::strcmp(std::getenv("NACHMI_AA_PLACE"), "1") == 0;
 
     // Two threads (car 2026-12-20, 60 fps: only ~82 % of the decoded frames were shown): this one draws and talks to
     // the compositor (touches), a second one decodes. One after the other, an 11 ms decode and a swap that waits for
@@ -632,7 +819,7 @@ void VideoDisplay::run()
             ImxVpuRawFrame raw;
             imx_vpu_dec_get_decoded_frame(dec.vpu, &raw);
             if (decoded++ == 0)
-                OPENAUTO_LOG(info) << "[VideoDisplay] first frame decoded";
+                OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << ": first frame decoded";
             if (noDraw) {
                 imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, raw.framebuffer);
             } else {
@@ -676,12 +863,23 @@ void VideoDisplay::run()
                 ready.pop_front();
             }
         }
-        if (up)
+        if (up && !cluster_)
             wl.pump();
         if (!fb)
             continue;
         uint8_t *virt = imx_vpu_dma_buffer_map(fb->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
-        gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride, dec.sizes.aligned_frame_height);
+        if (!cluster_) {
+            gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride, dec.sizes.aligned_frame_height);
+        } else {
+            // the cluster: the view's part, drawn before its mode is set (no old picture shows); nothing while the
+            // cluster shows no map or the window manager gives the screen to someone else (the rear camera)
+            const int view = clusterView_;
+            ClusterLayout::Rect src{}, dst{};
+            if (layout_.area(view, &src, &dst) && ClusterSurface::allowed())
+                gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride,
+                        dec.sizes.aligned_frame_height, src, dst, true);
+            cs.apply(view);
+        }
         imx_vpu_dma_buffer_unmap(fb->dma_buffer);
         {
             std::lock_guard<std::mutex> lock(fm);
@@ -690,16 +888,19 @@ void VideoDisplay::run()
         }
         shown = fb;
         if (drawn++ == 0) {
-            OPENAUTO_LOG(info) << "[VideoDisplay] first frame on the screen";
+            OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << ": first frame on the screen";
             if (place)
                 wl.place();
         }
     }
     decoder.join();
 
-    OPENAUTO_LOG(info) << "[VideoDisplay] stop: " << decoded << " decoded, " << drawn << " drawn, " << skipped << " skipped";
+    OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << " stop: " << decoded << " decoded, " << drawn << " drawn, " << skipped << " skipped";
     gl.close();
     dec.close();
-    wl.close();
+    if (cluster_)
+        cs.close();
+    else
+        wl.close();
 }
 

@@ -172,6 +172,11 @@ class SensorServer(dbus.service.Object):
 
     @dbus.service.method(SERVER_IFACE, in_signature="a(iiay)", out_signature="")
     def setSignals(self, records):
+        # the cluster's navigation widget (newhmi NavExport, ADR-0022): logged whole, one message per call
+        if records and (91 <= int(records[0][0]) <= 100 or 302 <= int(records[0][0]) <= 328
+                        or 934 <= int(records[0][0]) <= 1069):
+            print("NAVEXPORT " + " ".join("%d=%s" % (int(r[0]), bytes(r[2]).hex()) for r in records), flush=True)
+            return
         if any(int(r[0]) in model.VEHICLE_WRITES or int(r[0]) in model.CHARGE_WRITES or int(r[0]) in (model.PARAM_FLAG, model.TYRE_RESET) or int(r[0]) in model.DRIVER_DISPLAY_WRITES for r in records):
             return CAR.param([(int(r[0]), bytes(r[2])) for r in records])
         for sid, status, data in records:

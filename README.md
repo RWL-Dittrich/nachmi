@@ -38,7 +38,8 @@ owner's own car. Not affiliated with Peugeot, Stellantis or Continental.
 - **Climate** on both side columns of every screen, the full climate page one tap away.
 - **Media:** FM, DAB+ with favourites, USB, Bluetooth, and Android Auto or CarPlay as sources.
 - **Android Auto** through our own process (`tools-src/nachmi-aa`: 1080p, decoded on the unit's VPU) in place of the
-  vendor's, and **CarPlay** through the vendor's daemon, both inside our HMI.
+  vendor's, and **CarPlay** through the vendor's daemon, both inside our HMI. With Android Auto the phone's map and
+  turns also go to the instrument cluster (ADR-0022, not tried in the car yet; idea from nac_unchained, see Credits).
 - **Phone:** the connected phone, favourites, contacts and calls over Bluetooth.
 - **Car settings:** lighting, locking, driving aids, parking, speed and signs, delayed charging.
 - **Performance:** 0-50, 0-100, 80-120, quarter and half mile, a g-force meter, and a launch effect.
@@ -280,7 +281,8 @@ but the logs. What each one does: `bootstart/README.md`, phase 3. The drive logs
 ## Credits
 
 - [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55: the ideas behind the rear camera
-  improvements (its feature 08, "Rear Camera Tweaks") and the debloat of the vendor diagnostics (its feature 07). No
+  improvements (its feature 08, "Rear Camera Tweaks"), the debloat of the vendor diagnostics (its feature 07) and
+  Android Auto's map and turns on the instrument cluster (its feature 06, "AA Proxy Cluster Map"). No
   code from it is used here: nac_unchained is under the PolyForm Noncommercial licence; nachmi's versions are written
   from our own reading of the firmware.
 
