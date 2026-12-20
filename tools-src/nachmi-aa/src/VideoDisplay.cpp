@@ -1,4 +1,5 @@
 #include "VideoDisplay.h"
+#include "ClusterPipe.h"
 #include <f1x/openauto/Common/Log.hpp>
 #define WL_EGL_PLATFORM 1
 #include <EGL/egl.h>
@@ -538,15 +539,20 @@ struct Decoder {
     // contiguous memory, of which there are about 34 MB (8 fitted on the car).
     static const unsigned kLibSpare = 5;
 
-    // the VPU read the stream's SPS: frame buffers for it (its minimum, plus the one on the screen, the one being
-    // drawn and the two that may wait for the drawing thread: 7 at 1080p, 25.6 MB of the ~34 MB contiguous memory)
+    // Frame buffers beyond the VPU's minimum. The main picture: 3 (the one on the screen, the one being drawn, one
+    // waiting for the drawing thread): 6 at 1080p, 21.9 MB. It had 4 (7, 25.6 MB) until the cluster's decoder needed
+    // room (car 2026-12-20: "Physical memory allocation error" with the main picture's 6.8 + 25.6 MB taken; owner chose
+    // one frame buffer less over a software decoder). The cluster's: 2 (5 of 0.6 MB at 800x480).
+    unsigned extra = 3;
+
+    // the VPU read the stream's SPS: frame buffers for it
     static int onInitialInfo(ImxVpuDecoder *, ImxVpuDecInitialInfo *info, unsigned int, void *data)
     {
         Decoder *d = static_cast<Decoder *>(data);
         d->freeFramebuffers();
         imx_vpu_calc_framebuffer_sizes(info->color_format, info->frame_width, info->frame_height,
                                        info->framebuffer_alignment, info->interlacing, 0, &d->sizes);
-        unsigned count = info->min_num_required_framebuffers - kLibSpare + 4;
+        unsigned count = info->min_num_required_framebuffers - kLibSpare + d->extra;
         OPENAUTO_LOG(info) << "[VideoDisplay] stream " << info->frame_width << "x" << info->frame_height << ", "
                            << count << " frame buffers of " << d->sizes.total_size << " bytes, stride "
                            << d->sizes.y_stride << ", height " << d->sizes.aligned_frame_height;
@@ -586,9 +592,10 @@ struct Decoder {
         imx_vpu_dec_get_bitstream_buffer_info(&size, &alignment);
         bitstream = imx_vpu_dma_buffer_allocate(imx_vpu_dec_get_default_allocator(), size, alignment, 0);
         if (!bitstream) {
-            OPENAUTO_LOG(error) << "[VideoDisplay] no bitstream buffer";
+            OPENAUTO_LOG(error) << "[VideoDisplay] no bitstream buffer of " << size << " bytes (contiguous memory)";
             return false;
         }
+        OPENAUTO_LOG(info) << "[VideoDisplay] bitstream buffer of " << size << " bytes";
         ImxVpuDecOpenParams params{};
         params.codec_format = IMX_VPU_CODEC_FORMAT_H264;
         params.enable_frame_reordering = 0;  // baseline profile has no B frames: every frame out at once
@@ -742,9 +749,19 @@ void VideoDisplay::run()
     ClusterSurface cs;
     if (cluster_)
         setenv("FB_MULTI_BUFFER", "3", 1);  // as genkit.service: fb2 keeps its memory (three pages, 800x1440)
-    bool up = (cluster_ ? cs.open() && (noGl || gl.adopt(cs.egl.dpy, cs.egl.surf, cs.egl.ctx, v))
-                        : wl.open(v) && (noGl || gl.open(wl, v)))
-              && (noVpu || dec.open());
+    bool up = cluster_ ? cs.open() && (noGl || gl.adopt(cs.egl.dpy, cs.egl.surf, cs.egl.ctx, v))
+                       : wl.open(v) && (noGl || gl.open(wl, v));
+    if (cluster_ && up && !noVpu) {
+        // the cluster's decoder: buffers for 800x480, and only once the main picture has its frame buffers (`go`), so
+        // the contiguous memory left over is ours and the main picture never goes without; frames queue meanwhile
+        imx_vpu_dec_set_max_frame_size(ClusterLayout::kWidth, ClusterLayout::kHeight);
+        dec.extra = 2;
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!go_)
+            OPENAUTO_LOG(info) << "[cluster] waiting for the main picture's decoder";
+        wake_.wait(lock, [this] { return stopping_ || go_; });
+    }
+    up = up && (noVpu || dec.open());
     if (!up)
         OPENAUTO_LOG(error) << "[VideoDisplay] not shown; frames are dropped";
     // NACHMI_AA_NODRAW=1: decode only (tests: tells the decoder's problems from the drawing's)
@@ -758,18 +775,117 @@ void VideoDisplay::run()
     // kWaiting wait (car 17:48: ~14 % of the frames came in bursts under 8 ms and drawing only the newest skipped as
     // many; the Maps re-centre looked choppy); more than that and the oldest is skipped, so the delay stays small.
     // Frame buffers go back to the VPU only on the decoder's thread (`giveBack`), before its next decode.
+    size_t decoded = 0, skipped = 0, errors = 0;
+    double decodeMs = 0;
+    std::atomic<size_t> drawn{ 0 };
+    std::vector<uint8_t> config;  // SPS/PPS, given to the VPU with the next frame
+    // One encoded frame to the VPU; the decoded frame, if one came out
+    auto decodeOne = [&](std::vector<uint8_t> &frame) -> ImxVpuFramebuffer * {
+        if (decoded == 0)
+            OPENAUTO_LOG(info) << "[VideoDisplay] decoding " << frame.size() << " bytes, first NAL type "
+                               << (frame.size() > 4 ? frame[4] & 0x1f : -1);
+        if (onlyParameterSets(frame)) {
+            config.insert(config.end(), frame.begin(), frame.end());
+            return nullptr;
+        }
+        if (!config.empty()) {
+            frame.insert(frame.begin(), config.begin(), config.end());
+            config.clear();
+        }
+        ImxVpuEncodedFrame in{};
+        in.data = frame.data();
+        in.data_size = frame.size();
+        unsigned int output = 0;
+        auto t0 = std::chrono::steady_clock::now();
+        imx_vpu_dec_set_codec_data(dec.vpu, nullptr, 0);
+        ImxVpuDecReturnCodes r = imx_vpu_dec_decode(dec.vpu, &in, &output);
+        decodeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (r != IMX_VPU_DEC_RETURN_CODE_OK) {
+            if (errors++ < 10)
+                OPENAUTO_LOG(error) << "[VideoDisplay] decode: " << imx_vpu_dec_error_string(r);
+            return nullptr;
+        }
+        if (output & IMX_VPU_DEC_OUTPUT_CODE_VIDEO_PARAMS_CHANGED)
+            OPENAUTO_LOG(error) << "[VideoDisplay] stream parameters changed (not handled)";
+        if (!(output & IMX_VPU_DEC_OUTPUT_CODE_DECODED_FRAME_AVAILABLE))
+            return nullptr;
+        ImxVpuRawFrame raw;
+        imx_vpu_dec_get_decoded_frame(dec.vpu, &raw);
+        if (decoded++ == 0) {
+            OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << ": first frame decoded";
+            if (!cluster_)
+                ClusterPipe::mainReady(true);  // its frame buffers are in: the cluster's decoder may take the rest
+        }
+        if (decoded % 300 == 0)
+            OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << ": " << decoded << " decoded, " << drawn
+                               << " drawn, " << skipped << " skipped, " << decodeMs / decoded << " ms per decode";
+        return raw.framebuffer;
+    };
+
+    if (cluster_) {
+        // The cluster's picture on one thread: decode what has come, draw only the newest. So it holds at most two
+        // frame buffers beyond the VPU's minimum (the one on the cluster, the newest decoded): dec.extra 2. The
+        // cluster refreshes at 25 Hz, the phone sends 30 fps: some frames are never drawn.
+        ImxVpuFramebuffer *shown = nullptr, *newest = nullptr;
+        for (;;) {
+            std::vector<uint8_t> frame;
+            bool more;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+                if (stopping_)
+                    break;
+                frame = std::move(queue_.front());
+                queue_.pop_front();
+                more = !queue_.empty();
+            }
+            if (!up || noVpu)
+                continue;
+            if (ImxVpuFramebuffer *fb = decodeOne(frame)) {
+                if (newest) {
+                    imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, newest);
+                    skipped++;
+                }
+                newest = fb;
+            }
+            if (more || !newest || noDraw)
+                continue;
+            // the view's part, drawn before its mode is set (no old picture shows); nothing while the cluster shows
+            // no map or the window manager gives the screen to someone else (the rear camera)
+            const int view = clusterView_;
+            ClusterLayout::Rect src{}, dst{};
+            if (layout_.area(view, &src, &dst) && ClusterSurface::allowed()) {
+                uint8_t *virt = imx_vpu_dma_buffer_map(newest->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
+                gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(newest->dma_buffer), newest->y_stride,
+                        dec.sizes.aligned_frame_height, src, dst, true);
+                imx_vpu_dma_buffer_unmap(newest->dma_buffer);
+            }
+            cs.apply(view);
+            if (shown)
+                imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, shown);
+            shown = newest;
+            newest = nullptr;
+            if (drawn++ == 0)
+                OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << ": first frame on the screen";
+        }
+        OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << " stop: " << decoded << " decoded, " << drawn
+                           << " drawn, " << skipped << " skipped";
+        gl.close();
+        dec.close();
+        cs.close();
+        return;
+    }
+
     std::mutex fm;
     std::condition_variable fcv;
-    const size_t kWaiting = 2;              // at most one refresh more delay per frame waiting
+    // frames that may wait for the drawing thread: the frame buffers beyond the VPU's minimum less the one being
+    // drawn and the one still on the screen (dec.extra 3: 1; it was 2 with 4)
+    const size_t kWaiting = dec.extra - 2;
     std::deque<ImxVpuFramebuffer *> ready;  // decoded, not drawn yet, oldest first
     std::vector<ImxVpuFramebuffer *> giveBack;
     bool decoderDone = false;
-    std::atomic<size_t> drawn{ 0 };
-    size_t decoded = 0, skipped = 0, errors = 0;
-    double decodeMs = 0;
 
     std::thread decoder([&]() {
-        std::vector<uint8_t> config;  // SPS/PPS, given to the VPU with the next frame
         for (;;) {
             std::vector<uint8_t> frame;
             {
@@ -788,45 +904,16 @@ void VideoDisplay::run()
                     imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, fb);
                 giveBack.clear();
             }
-            if (decoded == 0)
-                OPENAUTO_LOG(info) << "[VideoDisplay] decoding " << frame.size() << " bytes, first NAL type "
-                                   << (frame.size() > 4 ? frame[4] & 0x1f : -1);
-            if (onlyParameterSets(frame)) {
-                config.insert(config.end(), frame.begin(), frame.end());
+            ImxVpuFramebuffer *decodedFb = decodeOne(frame);
+            if (!decodedFb)
                 continue;
-            }
-            if (!config.empty()) {
-                frame.insert(frame.begin(), config.begin(), config.end());
-                config.clear();
-            }
-            ImxVpuEncodedFrame in{};
-            in.data = frame.data();
-            in.data_size = frame.size();
-            unsigned int output = 0;
-            auto t0 = std::chrono::steady_clock::now();
-            imx_vpu_dec_set_codec_data(dec.vpu, nullptr, 0);
-            ImxVpuDecReturnCodes r = imx_vpu_dec_decode(dec.vpu, &in, &output);
-            decodeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-            if (r != IMX_VPU_DEC_RETURN_CODE_OK) {
-                if (errors++ < 10)
-                    OPENAUTO_LOG(error) << "[VideoDisplay] decode: " << imx_vpu_dec_error_string(r);
-                continue;
-            }
-            if (output & IMX_VPU_DEC_OUTPUT_CODE_VIDEO_PARAMS_CHANGED)
-                OPENAUTO_LOG(error) << "[VideoDisplay] stream parameters changed (not handled)";
-            if (!(output & IMX_VPU_DEC_OUTPUT_CODE_DECODED_FRAME_AVAILABLE))
-                continue;
-            ImxVpuRawFrame raw;
-            imx_vpu_dec_get_decoded_frame(dec.vpu, &raw);
-            if (decoded++ == 0)
-                OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << ": first frame decoded";
             if (noDraw) {
-                imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, raw.framebuffer);
+                imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, decodedFb);
             } else {
                 ImxVpuFramebuffer *old = nullptr;
                 {
                     std::lock_guard<std::mutex> lock(fm);
-                    ready.push_back(raw.framebuffer);
+                    ready.push_back(decodedFb);
                     if (ready.size() > kWaiting) {  // the drawing is too far behind: the oldest waiting is skipped
                         old = ready.front();
                         ready.pop_front();
@@ -838,9 +925,6 @@ void VideoDisplay::run()
                     skipped++;
                 }
             }
-            if (decoded % 300 == 0)
-                OPENAUTO_LOG(info) << "[VideoDisplay] " << decoded << " decoded, " << drawn << " drawn, " << skipped
-                                   << " skipped, " << decodeMs / decoded << " ms per decode";
         }
         std::lock_guard<std::mutex> lock(fm);
         decoderDone = true;
@@ -863,23 +947,12 @@ void VideoDisplay::run()
                 ready.pop_front();
             }
         }
-        if (up && !cluster_)
+        if (up)
             wl.pump();
         if (!fb)
             continue;
         uint8_t *virt = imx_vpu_dma_buffer_map(fb->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
-        if (!cluster_) {
-            gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride, dec.sizes.aligned_frame_height);
-        } else {
-            // the cluster: the view's part, drawn before its mode is set (no old picture shows); nothing while the
-            // cluster shows no map or the window manager gives the screen to someone else (the rear camera)
-            const int view = clusterView_;
-            ClusterLayout::Rect src{}, dst{};
-            if (layout_.area(view, &src, &dst) && ClusterSurface::allowed())
-                gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride,
-                        dec.sizes.aligned_frame_height, src, dst, true);
-            cs.apply(view);
-        }
+        gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride, dec.sizes.aligned_frame_height);
         imx_vpu_dma_buffer_unmap(fb->dma_buffer);
         {
             std::lock_guard<std::mutex> lock(fm);
@@ -898,9 +971,7 @@ void VideoDisplay::run()
     OPENAUTO_LOG(info) << "[VideoDisplay] " << v.surface << " stop: " << decoded << " decoded, " << drawn << " drawn, " << skipped << " skipped";
     gl.close();
     dec.close();
-    if (cluster_)
-        cs.close();
-    else
-        wl.close();
+    ClusterPipe::mainReady(false);
+    wl.close();
 }
 

@@ -58,6 +58,15 @@ public:
     VideoDisplay(const ClusterLayout &layout, int fps);
     // The cluster's view (signal 774: 0 none, 1 full map, 2 pop-up, 3 window); taken on the drawing thread
     void setClusterView(int view) { clusterView_ = view; }
+    // The cluster's decoder may open: the main picture has its frame buffers (ClusterPipe's 'G')
+    void go()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            go_ = true;
+        }
+        wake_.notify_all();
+    }
     ~VideoDisplay() override;
 
     bool open() override { return true; }
@@ -89,4 +98,5 @@ private:
     std::condition_variable wake_;
     std::deque<std::vector<uint8_t>> queue_;
     bool stopping_ = false;
+    bool go_ = false;  // the cluster's: see go()
 };

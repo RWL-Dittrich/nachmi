@@ -60,7 +60,12 @@ nachmi-aa offers the phone both, and our own code puts them on the cluster.
   views' real sizes (the defaults are nac_unchained's), which message families this car's cluster takes, and what it
   draws for the roundabout spokes (a guess from the exit angle) and the lane values (left at the vendor's start value).
 - Protocol 1.7 for every session while `aa-cluster` is not `off`: the phone may behave differently in other ways.
-- The VPU's contiguous memory: the cluster's frame buffers (~4 MB) come on top of the main picture's (~26 of ~34 MB).
+- The VPU's contiguous memory (~34 MB) holds both only with less for the main picture (car 2026-12-20: the cluster's
+  decoder found none left, "Physical memory allocation error"). Owner's choice over a software decoder: the main
+  picture keeps 6 frame buffers instead of 7 (21.9 + 6.8 MB) and queues one frame less for drawing; the cluster's
+  decoder is sized for 800x480 (libimxvpuapi `imx_vpu_dec_set_max_frame_size`: 1.77 MB stream buffer, 5 frame buffers,
+  ~5.1 MB), decodes and draws on one thread, and opens only once the main picture has its frame buffers, so the main
+  picture never goes without. Whether ~5.1 MB is left is not measured: tight.
 - CarPlay's cluster map is not part of this.
 
 ## Where to look

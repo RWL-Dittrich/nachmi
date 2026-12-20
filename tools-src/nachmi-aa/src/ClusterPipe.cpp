@@ -15,6 +15,7 @@ namespace sink = aap_protobuf::service::media::sink::message;
 static std::mutex gCurrentMutex;
 static ClusterPipe *gCurrent = nullptr;  // the session's, while its child runs
 static std::atomic<int> gView{ 1 };      // full map until our HMI says otherwise
+static std::atomic<bool> gMainReady{ false };
 
 sink::VideoFrameRateType ClusterPipe::getVideoFPS() const { return sink::VIDEO_FPS_30; }
 sink::VideoCodecResolutionType ClusterPipe::getVideoResolution() const { return sink::VIDEO_800x480; }
@@ -36,15 +37,35 @@ void ClusterPipe::setView(int view)
         gCurrent->send(message('V', nullptr, uint32_t(view)));
 }
 
+void ClusterPipe::mainReady(bool ready)
+{
+    gMainReady = ready;
+    std::lock_guard<std::mutex> lock(gCurrentMutex);
+    if (ready && gCurrent)
+        gCurrent->send(message('G', nullptr, 0));
+}
+
 bool ClusterPipe::init()
+{
+    if (!startChild())
+        return true;  // the phone's session goes on; the cluster stays dark
+    // after mutex_ is let go: setView and mainReady take gCurrentMutex first, then mutex_ (in send)
+    std::lock_guard<std::mutex> current(gCurrentMutex);
+    gCurrent = this;
+    if (gMainReady)  // checked under gCurrentMutex: a mainReady(true) now cannot fall between check and gCurrent
+        send(message('G', nullptr, 0));
+    return true;
+}
+
+bool ClusterPipe::startChild()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (thread_.joinable())
-        return true;
+        return false;
     int fds[2];
     if (pipe(fds) != 0) {
         OPENAUTO_LOG(error) << "[nachmi-aa] cluster: no pipe: " << std::strerror(errno);
-        return true;  // the phone's session goes on; the cluster stays dark
+        return false;
     }
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -59,15 +80,13 @@ bool ClusterPipe::init()
         OPENAUTO_LOG(error) << "[nachmi-aa] cluster: the cluster process did not start: " << std::strerror(r);
         ::close(fds[1]);
         pid_ = -1;
-        return true;
+        return false;
     }
     OPENAUTO_LOG(info) << "[nachmi-aa] cluster process " << pid_ << " started";
     stopping_ = false;
     queue_.clear();
     queue_.push_back(message('V', nullptr, uint32_t(gView.load())));
     thread_ = std::thread(&ClusterPipe::writer, this, fds[1]);
-    std::lock_guard<std::mutex> current(gCurrentMutex);
-    gCurrent = this;
     return true;
 }
 
@@ -190,6 +209,11 @@ int runCluster()
     size_t frames = 0;
     while (readAll(0, head, 5)) {
         const uint32_t n = uint32_t(head[1]) | uint32_t(head[2]) << 8 | uint32_t(head[3]) << 16 | uint32_t(head[4]) << 24;
+        if (head[0] == 'G') {
+            OPENAUTO_LOG(info) << "[cluster] the main picture's decoder is up: ours may open";
+            display.go();
+            continue;
+        }
         if (head[0] == 'V') {
             display.setClusterView(int(n));
             OPENAUTO_LOG(info) << "[cluster] view " << n;
