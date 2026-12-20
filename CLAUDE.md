@@ -45,6 +45,11 @@ Quick facts:
   For screen work also read `project/components/HomeScreen/README.md` / `ClimateScreen/README.md`. It is the
   source of truth, not the QML. If the read fails, say so.
   `scripts/unit/nachmi.cmd` runs it on the car and restores the vendor HMI when it exits.
+- **Changelog:** every push to `main` is a release, and `CHANGELOG.md` holds only the changes since the last
+  release: before each push, replace its bullets with what this push changes for someone using nachmi (not
+  internal refactors), keeping the `# Changes since the last release` heading. The release workflow puts the file,
+  without that heading, in the release description; it is not in the zip. A push without new bullets repeats the
+  previous release's notes.
 - `project-status.md` is the current state (now / done / next / risks); update it
   when work lands. Decisions are ADRs in `docs/decisions/` (copy `0000-template.md`,
   add a row to `docs/decisions/README.md`).

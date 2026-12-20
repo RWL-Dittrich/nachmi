@@ -1,5 +1,9 @@
 # nachmi
 
+> **Work in progress.** nachmi is still very much a work in progress. It has only been tested on one car, a 2020
+> Peugeot e-208, and on nothing else. Other models, model years or firmware versions may not work, or may behave
+> differently.
+
 ```
 * Disclaimer
 * I am not responsible for bricked head units, black screens on the motorway,

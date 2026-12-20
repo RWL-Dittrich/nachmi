@@ -76,5 +76,8 @@ jobs:
         run: |
           V=${{ steps.pack.outputs.version }}
           AA_NOTE="Our own Android Auto (in place of the vendor's daemon, optional): extras/aa."
-          gh release create "$V" "dist/nachmi-$V.zip" --target "$GITHUB_SHA" --title "nachmi $V" \
-            --notes "Built from $GITHUB_SHA. Install: INSTALL.txt in the zip, or the README's Install on the unit. $AA_NOTE"
+          # CHANGELOG.md holds only the changes since the last release; without its heading
+          tail -n +2 CHANGELOG.md >notes.md
+          printf '\nBuilt from %s. Install: INSTALL.txt in the zip, or the README'"'"'s Install on the unit. %s\n' \
+            "$GITHUB_SHA" "$AA_NOTE" >>notes.md
+          gh release create "$V" "dist/nachmi-$V.zip" --target "$GITHUB_SHA" --title "nachmi $V" --notes-file notes.md

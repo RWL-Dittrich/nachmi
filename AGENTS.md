@@ -198,5 +198,7 @@ vendor HMI and a way back to it before changing anything that runs at boot.
   not part of the vendor image — ignore it unless you are using software GL.
 - Document findings in `notes/` (create it) with the file path and the command
   that produced the evidence.
+- Every push to `main` is a release: first replace the bullets in `CHANGELOG.md` with what this push changes for
+  users. It holds only the changes since the last release and becomes the release description.
 - Qt 5.5: avoid Qt 6 APIs and QML syntax; test on the real panel early because
   GPU/EGL behaviour differs from desktop Qt.
