@@ -173,7 +173,7 @@ echo "media player: $([ -n "$MEDIA" ] && echo on || echo off)"
 [ -f "$M/nachmi/camera-noshow" ] && { export NACHMI_CAMERA_SHOW=off; echo "camera show: off"; }
 # nachmi/cp-1280: CarPlay keeps the vendor's screen size (ours is 1632x720, the whole area right of the column)
 [ -f "$M/nachmi/cp-1280" ] && { export NACHMI_CP_1280=1; echo "carplay: vendor screen size"; }
-# nachmi/aa-cluster (on, turns, off) and nachmi/aa-cluster-ui: what nachmi-aa gives the instrument cluster (run.sh)
+# nachmi/aa-cluster (on, map, turns, off) and nachmi/aa-cluster-ui: what nachmi-aa gives the instrument cluster (run.sh)
 [ -s "$M/nachmi/aa-cluster" ] && { export NACHMI_AA_CLUSTER="$(tr -d ' \r\n' <"$M/nachmi/aa-cluster")"; echo "cluster: $NACHMI_AA_CLUSTER"; }
 [ -s "$M/nachmi/aa-cluster-ui" ] && export NACHMI_AA_CLUSTER_UI="$(tr -d '\r\n' <"$M/nachmi/aa-cluster-ui")"
 [ -s "$M/nachmi/cluster-nav" ] && export NACHMI_CLUSTER_NAV="$(tr -d ' \r\n' <"$M/nachmi/cluster-nav")"

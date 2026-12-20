@@ -263,7 +263,7 @@ TOUCH=$(flag touch)
 [ -f "$CONF/camera-noshow" ] && export NACHMI_CAMERA_SHOW=off
 [ -s "$CONF/camera-place" ] && export NACHMI_CAMERA_PLACE="$(flag camera-place)"
 [ -s "$CONF/camera-z" ] && export NACHMI_CAMERA_Z="$(flag camera-z)"
-# what nachmi-aa gives the instrument cluster (on, turns, off) and the layout the phone draws its map for (words
+# what nachmi-aa gives the instrument cluster (on, map, turns, off) and the layout the phone draws its map for (words
 # "name=number", tools-src/nachmi-aa/src/ClusterVideo.h; spaces kept)
 [ -s "$CONF/aa-cluster" ] && export NACHMI_AA_CLUSTER="$(flag aa-cluster)"
 [ -s "$CONF/aa-cluster-ui" ] && export NACHMI_AA_CLUSTER_UI="$(tr -d '\r\n' <"$CONF/aa-cluster-ui")"

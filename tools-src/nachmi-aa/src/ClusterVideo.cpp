@@ -1,6 +1,7 @@
 #include "ClusterVideo.h"
 #include <aasdk/Channel/MediaSink/Video/VideoMediaSinkService.hpp>
 #include <f1x/openauto/Common/Log.hpp>
+#include <aap_protobuf/shared/MessageStatus.pb.h>
 #include <cstdlib>
 #include <sstream>
 
@@ -146,4 +147,53 @@ void ClusterVideoService::fillFeatures(aap_protobuf::service::control::message::
     insets->set_right(layout_.insetRight);
     ui->set_ui_theme(static_cast<aap_protobuf::service::media::shared::message::UiTheme>(layout_.theme));
     OPENAUTO_LOG(info) << "[nachmi-aa] cluster display offered: 800x480, " << layout_.text();
+}
+
+ClusterInputService::ClusterInputService(boost::asio::io_service &io, aasdk::messenger::IMessenger::Pointer messenger)
+    : strand_(io),
+      channel_(std::make_shared<aasdk::channel::inputsource::InputSourceService>(
+          strand_, std::move(messenger), aasdk::messenger::ChannelId::INPUT_SOURCE_CLUSTER))
+{
+}
+
+void ClusterInputService::start()
+{
+    strand_.dispatch([this, self = shared_from_this()]() { channel_->receive(shared_from_this()); });
+}
+
+void ClusterInputService::fillFeatures(aap_protobuf::service::control::message::ServiceDiscoveryResponse &response)
+{
+    auto *service = response.add_channels();
+    service->set_id(static_cast<uint32_t>(channel_->getId()));
+    auto *input = service->mutable_input_source_service();
+    input->add_keycodes_supported(sink::message::KEYCODE_DPAD_CENTER);
+    input->set_display_id(1);
+}
+
+void ClusterInputService::onChannelOpenRequest(const aap_protobuf::service::control::message::ChannelOpenRequest &)
+{
+    OPENAUTO_LOG(info) << "[nachmi-aa] cluster input channel open";
+    aap_protobuf::service::control::message::ChannelOpenResponse response;
+    response.set_status(aap_protobuf::shared::MessageStatus::STATUS_SUCCESS);
+    auto promise = aasdk::channel::SendPromise::defer(strand_);
+    promise->then([]() {}, std::bind(&ClusterInputService::onChannelError, shared_from_this(), std::placeholders::_1));
+    channel_->sendChannelOpenResponse(response, std::move(promise));
+    channel_->receive(shared_from_this());
+}
+
+void ClusterInputService::onKeyBindingRequest(const aap_protobuf::service::media::sink::message::KeyBindingRequest &request)
+{
+    OPENAUTO_LOG(info) << "[nachmi-aa] cluster input: key binding for " << request.keycodes_size() << " keys";
+    aap_protobuf::service::media::sink::message::KeyBindingResponse response;
+    response.set_status(aap_protobuf::shared::MessageStatus::STATUS_SUCCESS);
+    auto promise = aasdk::channel::SendPromise::defer(strand_);
+    promise->then([]() {}, std::bind(&ClusterInputService::onChannelError, shared_from_this(), std::placeholders::_1));
+    channel_->sendKeyBindingResponse(response, std::move(promise));
+    channel_->receive(shared_from_this());
+}
+
+void ClusterInputService::onChannelError(const aasdk::error::Error &e)
+{
+    if (e.getCode() != aasdk::error::ErrorCode::OPERATION_ABORTED)
+        OPENAUTO_LOG(error) << "[nachmi-aa] cluster input: " << e.what();
 }

@@ -29,13 +29,15 @@ nachmi-aa offers the phone both, and our own code puts them on the cluster.
   0x229 Zoom and street, 0x3A1 Rosace, 0x0A9 Nav2); `conf/cluster-nav` picks. On every change, and all again once a
   second while guidance runs. Only while the car writes name 91 (in the HMI's default list, ADR-0020) or are `all`.
 - **Map:** nachmi-aa offers a second video channel, a cluster display of 800x480 laid out for the 800x354 the
-  cluster's full view shows. Its H.264 goes through a pipe to a second process (`nachmi-aa cluster`), which decodes
+  cluster's full view shows, with an input source of its own (display 1, DPAD_CENTER): without that input the phone
+  dropped the session right after our service list (car 2026-12-20). Its H.264 goes through a pipe to a second process (`nachmi-aa cluster`), which decodes
   it on the VPU and draws it on `/dev/fb2` as the window manager's "NAV" client, through the unit's own
   `libWindowManagerLib.so` (opened at run time). The cluster says which view it shows (signal 774); our HMI reads it
   and passes it on (`cluster-view <n>`), and the cluster process sets the window manager's graphics mode for it and
   draws the picture into that view.
 - **GenKit** is skipped at our boot like the vendor HMI's units (`vendor-units.sh`): it would hold the "NAV" place.
-- **Switches:** `conf/aa-cluster` (`on` default, `turns`, `off` = as before: protocol 1.6, nothing offered),
+- **Switches:** `conf/aa-cluster` (`on` default, `map` = the map only, `turns`, `off` = as before: protocol 1.6,
+  nothing offered),
   `conf/aa-cluster-ui` (the layout words, `ClusterVideo.h`) and `conf/cluster-nav` (the message families), also as
   files in `nachmi/` on the stick.
 

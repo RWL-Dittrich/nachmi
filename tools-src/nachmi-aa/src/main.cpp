@@ -15,8 +15,8 @@
 //              NACHMI_AA_MEDIA  file for what the phone plays, read by our HMI (default /tmp/nachmi-aa-media; MediaStatus.h)
 //              NACHMI_AA_BTADDR the car's Bluetooth address sent to the phone (default: /sys/class/net/conti_pan/address)
 //              NACHMI_AA_CLUSTER what the instrument cluster gets from the phone: "on" (default) = the turns (NavStatus.h)
-//                               and the map picture (ClusterVideo.h), "turns" = the turns only, "off" = nothing (the
-//                               phone is told of neither, protocol 1.6 as before)
+//                               and the map picture (ClusterVideo.h), "map" = the map only, "turns" = the turns
+//                               only, "off" = nothing (the phone is told of neither, protocol 1.6 as before)
 //              NACHMI_AA_MINOR  the protocol minor version asked for (default 7 with the cluster, else 6; 1.7 makes
 //                               the phone send lanes and arrival)
 //              NACHMI_AA_CLUSTER_UI the layout the phone draws the cluster's map for, and the cluster's views (ClusterVideo.h)
@@ -76,11 +76,11 @@
 namespace oa = f1x::openauto::autoapp;
 
 static std::string qgetenvDefault(const char *name) { const char *v = std::getenv(name); return v ? v : ""; }
-// NACHMI_AA_CLUSTER: on, turns or off (anything else is on)
+// NACHMI_AA_CLUSTER: on, map, turns or off (anything else is on)
 static std::string cluster()
 {
     const std::string c = qgetenvDefault("NACHMI_AA_CLUSTER");
-    return c == "turns" || c == "off" ? c : "on";
+    return c == "map" || c == "turns" || c == "off" ? c : "on";
 }
 namespace sink = aap_protobuf::service::media::sink::message;
 
@@ -862,12 +862,13 @@ private:
             services.emplace_back(std::make_shared<oa::service::bluetooth::BluetoothService>(
                 io_, messenger, std::make_shared<CarBluetoothDevice>()));
             services.emplace_back(std::make_shared<MediaStatusService>(io_, messenger));  // now playing for our HMI
-            if (cluster() != "off")
+            if (cluster() == "on" || cluster() == "turns")
                 services.emplace_back(std::make_shared<NavStatusService>(io_, messenger));  // turns for the cluster
-            if (cluster() == "on") {  // the phone's map for the cluster, in the part of the frame the cluster shows
+            if (cluster() == "on" || cluster() == "map") {  // the phone's map for the cluster, in the part of the frame the cluster shows
                 const ClusterLayout layout = ClusterLayout::fromEnvironment();
                 services.emplace_back(std::make_shared<ClusterVideoService>(
                     io_, messenger, std::make_shared<ClusterPipe>(layout), layout));
+                services.emplace_back(std::make_shared<ClusterInputService>(io_, messenger));
             }
             entity_ = std::make_shared<oa::service::AndroidAutoEntity>(
                 io_, cryptor, transport, messenger, nullptr, std::move(services),

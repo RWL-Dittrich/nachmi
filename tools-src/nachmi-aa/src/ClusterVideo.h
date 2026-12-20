@@ -19,6 +19,8 @@
 //                  shape (the middle, all of its height) and scaled into it.
 // A word we do not know or a number out of range: the whole line is refused (logged) and the defaults hold.
 #pragma once
+#include <aasdk/Channel/InputSource/InputSourceService.hpp>
+#include <f1x/openauto/autoapp/Service/IService.hpp>
 #include <f1x/openauto/autoapp/Service/MediaSink/VideoMediaSinkService.hpp>
 #include <string>
 
@@ -54,4 +56,27 @@ public:
 
 private:
     ClusterLayout layout_;
+};
+
+// The cluster display's own input source (display 1, one key: DPAD_CENTER), offered with its video: the phone drops
+// a session whose cluster display has none (car 2026-12-20: USB gone 0.9 s after our service list, twice; nac_unchained
+// offers its cluster display with such an input, by its log texts). Nothing is ever sent on it: the car's keys go to
+// the main display.
+class ClusterInputService : public aasdk::channel::inputsource::IInputSourceServiceEventHandler,
+                            public f1x::openauto::autoapp::service::IService,
+                            public std::enable_shared_from_this<ClusterInputService> {
+public:
+    ClusterInputService(boost::asio::io_service &io, aasdk::messenger::IMessenger::Pointer messenger);
+    void start() override;
+    void stop() override {}
+    void pause() override {}
+    void resume() override {}
+    void fillFeatures(aap_protobuf::service::control::message::ServiceDiscoveryResponse &response) override;
+    void onChannelOpenRequest(const aap_protobuf::service::control::message::ChannelOpenRequest &request) override;
+    void onKeyBindingRequest(const aap_protobuf::service::media::sink::message::KeyBindingRequest &request) override;
+    void onChannelError(const aasdk::error::Error &e) override;
+
+private:
+    boost::asio::io_service::strand strand_;
+    std::shared_ptr<aasdk::channel::inputsource::InputSourceService> channel_;
 };
