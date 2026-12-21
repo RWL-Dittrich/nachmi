@@ -6,6 +6,7 @@
 #include <csignal>
 #include <cstring>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -214,7 +215,12 @@ static bool readAll(int fd, uint8_t *p, size_t n)
 
 int runCluster()
 {
-    OPENAUTO_LOG(info) << "[cluster] started";
+    // Behind the rest (nice 10, set before any thread so all inherit it): the main picture, audio and the phone's
+    // pings first. car 2026-12-21: load 6.7 in the first minutes after boot, both pictures at ~4 fps, session lost on
+    // "Ping timer exceeded". Behind, the cluster drops frames (send's queue limit) instead of slowing the session.
+    if (setpriority(PRIO_PROCESS, 0, 10) != 0)
+        OPENAUTO_LOG(info) << "[cluster] nice 10 not set: " << std::strerror(errno);
+    OPENAUTO_LOG(info) << "[cluster] started, nice " << getpriority(PRIO_PROCESS, 0);
     VideoDisplay display(ClusterLayout::fromEnvironment(), 30);
     display.init();
     std::vector<uint8_t> data;

@@ -66,6 +66,10 @@ nachmi-aa offers the phone both, and our own code puts them on the cluster.
   decoder is sized for 800x480 (libimxvpuapi `imx_vpu_dec_set_max_frame_size`: 1.77 MB stream buffer, 5 frame buffers,
   ~5.1 MB), decodes and draws on one thread, and opens only once the main picture has its frame buffers, so the main
   picture never goes without. Whether ~5.1 MB is left is not measured: tight.
+- The cluster process runs at nice 10 (`runCluster`), behind nachmi-aa (nice -10) and the rest: car 2026-12-21, in the
+  first minutes after boot (load 6.7), both pictures came at ~4 fps and the phone dropped the session ("Ping timer
+  exceeded"). When behind, the cluster drops frames (`ClusterPipe::send`'s 120-frame limit), not the session.
+  Untested in the car.
 - CarPlay's cluster map is not part of this.
 
 ## Where to look

@@ -15,6 +15,9 @@
 - Developer settings: Cluster diagnostics, a temporary mode for the instrument cluster's Android Auto map: the map, a
   grey test grid or nothing on the cluster, with the turns sent or held (Normal, Map only, Test pattern, Grid with
   turns, No picture), to find where the cluster's own white car arrow comes from. Only in P; back to Normal when the car leaves P and at every start.
+- Instrument cluster: the cluster's map now runs at a lower priority than the main Android Auto picture, sound and
+  connection, so when the unit is busy (the first minutes after start) the cluster's map stutters instead of the main
+  screen, and Android Auto should no longer drop and reconnect then.
 - A file `aa-cluster` in `nachmi/` on the stick (or in the installed settings) turns this off (`off`) or keeps only
   the turns (`turns`); `aa-cluster-ui` changes the map's layout.
 - Idea from [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55 (its feature 06); no code from
