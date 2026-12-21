@@ -48,7 +48,7 @@ nachmi-install)
     for f in nachmi-gate.service nachmi.service dropin-vendor.conf dropin-aa.conf dropin-parkaid.conf; do put "$B/unit/$f" $MNT/nachmi-boot/$f; done
     sh "$ROOT/tools-src/nachmi-cam/build.sh" >/dev/null && put "$ROOT/tools-src/nachmi-cam/build/nachmi-cam.so" $MNT/nachmi-boot/nachmi-cam.so
     echo "${AUTOSTART:-off}" >$MNT/nachmi-boot/autostart; echo "  nachmi-boot/autostart (${AUTOSTART:-off})"
-    echo "settings that go with it (nachmi/): $(cd $MNT/nachmi && ls -d writes touch media opaque cp-1280 camera-place camera-z camera-noshow nofill cam-off 2>/dev/null | tr '\n' ' ')" ;;
+    echo "settings that go with it (nachmi/): $(cd $MNT/nachmi && ls -d writes touch media opaque cp-1280 camera-place camera-z camera-noshow nofill cam-off aa-cluster aa-cluster-ui cluster-nav 2>/dev/null | tr '\n' ' ')" ;;
 esac
 put "$B/$ACT.cmd" "$MNT/$ACT.cmd"
 if [ -f $MNT/nachmi.persistent.cmd ]; then

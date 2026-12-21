@@ -5,8 +5,16 @@
   navigation. The phone draws a map of its own for it. Not tried in the car yet (ADR-0022).
 - Instrument cluster: the phone's turn-by-turn guidance (arrow, distance, road, lanes, arrival time) is read for the
   cluster's own navigation widget.
-- Instrument cluster: the phone draws the cluster's map larger (density 200 instead of 130), so its text is
+- Instrument cluster: the phone draws the cluster's map larger (density 180 instead of 130), so its text is
   readable on the cluster; `density=` in `aa-cluster-ui` sets another size.
+- Instrument cluster: roundabouts are sent as the vendor navigation sends them (ring and exit), and the cluster's
+  own turn display shows the arrow and distance only from 2 km before the turn (further away it showed a wrong
+  distance).
+- Instrument cluster: the map's turn card no longer runs into the cruise control, and the car marker sits higher, out
+  of the dark bottom edge (margins left/right 240, top 20, bottom 100).
+- Developer settings: Cluster diagnostics, a temporary mode for the instrument cluster's Android Auto map: the map, a
+  grey test grid or nothing on the cluster, with the turns sent or held (Normal, Map only, Test pattern, Grid with
+  turns, No picture), to find where the cluster's own white car arrow comes from. Only in P; back to Normal when the car leaves P and at every start.
 - A file `aa-cluster` in `nachmi/` on the stick (or in the installed settings) turns this off (`off`) or keeps only
   the turns (`turns`); `aa-cluster-ui` changes the map's layout.
 - Idea from [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55 (its feature 06); no code from

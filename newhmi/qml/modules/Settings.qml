@@ -1,8 +1,8 @@
 // System settings (design: SystemSettings): the head unit's own settings, apart from the car's (Car.qml). A hub of
 // eight tiles; each opens a section page with the section header (back to the hub). Sections: Bluetooth
 // (SettingsBluetooth), Sound (SoundTab), Display, Date & time, Language (language and units), Privacy (not available
-// yet), Developer settings (SettingsDeveloper: FPS counter, 60 Hz; its sub-page "Wi-Fi & SSH" is SettingsWifi, whose
-// back button returns to it), About (its sub-page "Drive logs" is SettingsLogs, back to About). win.settingsSection says which shows ("" = the hub); a change moves like a
+// yet), Developer settings (SettingsDeveloper: FPS counter, 60 Hz; its sub-pages "Wi-Fi & SSH" (SettingsWifi) and
+// "Cluster diagnostics" (SettingsCluster), whose back buttons return to it), About (its sub-page "Drive logs" is SettingsLogs, back to About). win.settingsSection says which shows ("" = the hub); a change moves like a
 // screen change. Built once and kept (main.qml page): it reacts to being shown, not to being created, and talks to
 // the vendor services only while shown.
 import QtQuick 2.5
@@ -21,8 +21,10 @@ Item {
         { name: "Developer settings", icon: "code" }, { name: "About", icon: "about" }
     ]
     function iconOf(name) {
-        if (name === "Wi-Fi & SSH")  // Developer settings' sub-page
+        if (name === "Wi-Fi & SSH")  // Developer settings' sub-pages
             return "wifi"
+        if (name === "Cluster diagnostics")
+            return "cluster"
         if (name === "Drive logs")  // About's sub-page
             return "log"
         for (var i = 0; i < sections.length; ++i) if (sections[i].name === name) return sections[i].icon
@@ -72,6 +74,7 @@ Item {
         case "Developer settings": {
             var on = (frameCounter.enabled ? ["FPS counter"] : []).concat(panelRate.hz > 55 ? ["60 Hz"] : [])
                 .concat(dev.wifiState === "connected" ? ["Wi-Fi"] : []).concat(dev.hotspotOn ? ["hotspot"] : [])
+                .concat(clusterDiag.mode > 0 ? ["cluster " + ["", "map only", "test pattern", "grid with turns", "no picture"][clusterDiag.mode]] : [])
             return on.length ? "<b>" + on[0] + "</b>" + (on.length > 1 ? " · " + on.slice(1).join(" · ") : "") : "<b>Off</b>"
         }
         case "About": return "<b>nachmi</b> · " + (typeof nachmiBuild === "undefined" ? "" : nachmiBuild)
@@ -116,8 +119,9 @@ Item {
                 : settings.shown === "Date & time" ? (dateTime.gps ? "From GPS" : "Set by hand: the car's clock follows")
                 : settings.shown === "Display" ? "Driver display: sent to the car when you choose and at every start"
                 : settings.shown === "Wi-Fi & SSH" ? "Wi-Fi, hotspot and SSH are undone when nachmi ends"
+                : settings.shown === "Cluster diagnostics" ? "In P only · Normal again at every start"
                 : settings.shown === "Drive logs" ? "On the eMMC · for fault finding" : ""
-            onBack: win.settingsSection = settings.shown === "Wi-Fi & SSH" ? "Developer settings"
+            onBack: win.settingsSection = settings.shown === "Wi-Fi & SSH" || settings.shown === "Cluster diagnostics" ? "Developer settings"
                                           : settings.shown === "Drive logs" ? "About" : ""
             HmiButton {
                 visible: settings.shown === "Bluetooth"
@@ -140,6 +144,7 @@ Item {
             SettingsLanguage { anchors.fill: parent; visible: settings.shown === "Language" }
             SettingsDeveloper { anchors.fill: parent; visible: settings.shown === "Developer settings" }
             SettingsWifi { anchors.fill: parent; visible: settings.shown === "Wi-Fi & SSH" }
+            SettingsCluster { anchors.fill: parent; visible: settings.shown === "Cluster diagnostics" }
             SettingsAbout { anchors.fill: parent; visible: settings.shown === "About" }
             SettingsLogs { anchors.fill: parent; visible: settings.shown === "Drive logs" }
         }

@@ -398,6 +398,33 @@ struct Gles {
         eglSwapBuffers(display, surface);
     }
 
+    // The cluster's test pattern (Cluster diagnostics) in dst (GL coordinates), the rest black: mid grey, a line
+    // every 40 px, a lighter one every 200 px (counted from dst's top left), an accent-blue cross through the middle.
+    // Plain scissored clears: no shader of its own. From a photo of the cluster the lines give where its own drawing
+    // (the white car arrow) sits in the phone's picture.
+    void pattern(const ClusterLayout::Rect &dst)
+    {
+        glViewport(0, 0, view.width, view.height);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+        auto fill = [](int x, int y, int w, int h, float r, float g, float b) {
+            glScissor(x, y, w, h);
+            glClearColor(r, g, b, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        };
+        fill(dst.x, dst.y, dst.w, dst.h, 0.45f, 0.47f, 0.50f);
+        const int top = dst.y + dst.h;  // GL counts up from the bottom; the grid counts down from the top
+        for (int i = 0; i <= dst.w; i += 40)
+            i % 200 ? fill(dst.x + i, dst.y, 1, dst.h, 0.30f, 0.32f, 0.35f) : fill(dst.x + i - 1, dst.y, 3, dst.h, 0.85f, 0.87f, 0.90f);
+        for (int i = 0; i <= dst.h; i += 40)
+            i % 200 ? fill(dst.x, top - i - 1, dst.w, 1, 0.30f, 0.32f, 0.35f) : fill(dst.x, top - i - 2, dst.w, 3, 0.85f, 0.87f, 0.90f);
+        fill(dst.x + dst.w / 2 - 2, dst.y, 4, dst.h, 0.16f, 0.62f, 1.0f);
+        fill(dst.x, dst.y + dst.h / 2 - 2, dst.w, 4, 0.16f, 0.62f, 1.0f);
+        glDisable(GL_SCISSOR_TEST);
+        eglSwapBuffers(display, surface);
+    }
+
     void close()
     {
         if (adopted) {  // the window manager's: only let go of it
@@ -827,40 +854,78 @@ void VideoDisplay::run()
         // frame buffers beyond the VPU's minimum (the one on the cluster, the newest decoded): dec.extra 2. The
         // cluster refreshes at 25 Hz, the phone sends 30 fps: some frames are never drawn.
         ImxVpuFramebuffer *shown = nullptr, *newest = nullptr;
+        // the view's part of a frame, drawn before its mode is set (no old picture shows); nothing while the cluster
+        // shows no map or the window manager gives the screen to someone else (the rear camera)
+        auto drawFrame = [&](ImxVpuFramebuffer *fb, int view) {
+            ClusterLayout::Rect src{}, dst{};
+            if (layout_.area(view, &src, &dst) && ClusterSurface::allowed()) {
+                uint8_t *virt = imx_vpu_dma_buffer_map(fb->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
+                gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(fb->dma_buffer), fb->y_stride,
+                        dec.sizes.aligned_frame_height, src, dst, true);
+                imx_vpu_dma_buffer_unmap(fb->dma_buffer);
+            }
+            cs.apply(view);
+        };
+        int lastPicture = 0;
+        bool stale = false;  // the cluster shows the test pattern or nothing, not the last frame
         for (;;) {
             std::vector<uint8_t> frame;
-            bool more;
+            bool more = false;
             {
+                // at least every 200 ms, so a change of the picture (Cluster diagnostics) shows while the phone sends
+                // nothing (a still map). system_clock: steady_clock waits need glibc 2.30, the unit has 2.18
                 std::unique_lock<std::mutex> lock(mutex_);
-                wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+                wake_.wait_until(lock, std::chrono::system_clock::now() + std::chrono::milliseconds(200),
+                                 [this] { return stopping_ || !queue_.empty(); });
                 if (stopping_)
                     break;
-                frame = std::move(queue_.front());
-                queue_.pop_front();
-                more = !queue_.empty();
+                if (!queue_.empty()) {
+                    frame = std::move(queue_.front());
+                    queue_.pop_front();
+                    more = !queue_.empty();
+                }
             }
             if (!up || noVpu)
                 continue;
-            if (ImxVpuFramebuffer *fb = decodeOne(frame)) {
-                if (newest) {
-                    imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, newest);
-                    skipped++;
+            if (!frame.empty())
+                if (ImxVpuFramebuffer *fb = decodeOne(frame)) {
+                    if (newest) {
+                        imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, newest);
+                        skipped++;
+                    }
+                    newest = fb;
                 }
-                newest = fb;
-            }
-            if (more || !newest || noDraw)
+            if (more || noDraw)
                 continue;
-            // the view's part, drawn before its mode is set (no old picture shows); nothing while the cluster shows
-            // no map or the window manager gives the screen to someone else (the rear camera)
-            const int view = clusterView_;
-            ClusterLayout::Rect src{}, dst{};
-            if (layout_.area(view, &src, &dst) && ClusterSurface::allowed()) {
-                uint8_t *virt = imx_vpu_dma_buffer_map(newest->dma_buffer, IMX_VPU_MAPPING_FLAG_READ);
-                gl.draw(virt, imx_vpu_dma_buffer_get_physical_address(newest->dma_buffer), newest->y_stride,
-                        dec.sizes.aligned_frame_height, src, dst, true);
-                imx_vpu_dma_buffer_unmap(newest->dma_buffer);
+            const int view = clusterView_, picture = clusterPicture_;
+            if (picture != lastPicture) {
+                OPENAUTO_LOG(info) << "[cluster] picture " << (picture == 1 ? "test pattern" : picture == 2 ? "none" : "map");
+                lastPicture = picture;
             }
-            cs.apply(view);
+            if (picture != 0) {
+                // the test pattern or nothing; the phone's frames are still decoded (the newest kept, for going back)
+                if (newest) {
+                    if (shown)
+                        imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, shown);
+                    shown = newest;
+                    newest = nullptr;
+                }
+                ClusterLayout::Rect src{}, dst{};
+                if (picture == 1 && layout_.area(view, &src, &dst) && ClusterSurface::allowed())
+                    gl.pattern(dst);
+                cs.apply(picture == 1 ? view : 0);
+                stale = true;
+                continue;
+            }
+            if (!newest) {
+                if (shown && stale) {  // back from a test with a still map: the last frame again
+                    drawFrame(shown, view);
+                    stale = false;
+                }
+                continue;
+            }
+            drawFrame(newest, view);
+            stale = false;
             if (shown)
                 imx_vpu_dec_mark_framebuffer_as_displayed(dec.vpu, shown);
             shown = newest;

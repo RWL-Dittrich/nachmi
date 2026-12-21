@@ -98,10 +98,10 @@ bool ClusterLayout::selfCheck()
 {
     ClusterLayout l;
     std::string error;
-    bool ok = l.parse("density=150 theme=1", &error) && l.density == 150 && l.theme == 1 && l.insetLeft == 162;
+    bool ok = l.parse("density=150 theme=1", &error) && l.density == 150 && l.theme == 1 && l.insetLeft == 240;
     ok = ok && !l.parse("density=150 bogus=1", &error) && l.density == 150;  // refused whole
     ok = ok && !l.parse("theme=3", &error) && !l.parse("height_margin=5", &error) && !l.parse("density=", &error);
-    ok = ok && ClusterLayout().pictureHeight() == 480 && ClusterLayout().pictureTop() == 0 && ClusterLayout().density == 200;
+    ok = ok && ClusterLayout().pictureHeight() == 480 && ClusterLayout().pictureTop() == 0 && ClusterLayout().density == 180;
     ClusterLayout back;
     ok = ok && back.parse(l.text(), &error) && back.text() == l.text();
     // the full view is the picture 1:1; the window and the pop-up its middle in their shape, scaled

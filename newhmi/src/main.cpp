@@ -41,6 +41,7 @@
 #include "settings/SystemStore.h"
 #include "projection/ProjectionScreen.h"
 #include "projection/OwnAndroidAuto.h"
+#include "projection/ClusterDiag.h"
 #include "projection/ClusterNav.h"
 #include "projection/VendorAndroidAuto.h"
 #include "projection/VendorBootConfig.h"
@@ -78,7 +79,8 @@ int main(int argc, char **argv)
 {
     if (qEnvironmentVariableIsSet("NACHMI_SELFTEST"))  // test/climate-check.sh
         return climateSelfTest() | radio::radioSelfTest() | cameraFillSelfTest() | bootConfigSelfTest()
-               | LogDump::selfTest() | DriverDisplay::selfTest() | PanelRate::selfTest() | ClusterNav::selfTest();
+               | LogDump::selfTest() | DriverDisplay::selfTest() | PanelRate::selfTest() | ClusterNav::selfTest()
+               | ClusterDiag::selfTest();
     bool directTouch = DirectTouch::wanted();
     if (directTouch)
         qputenv("QT_QPA_GENERIC_PLUGINS", QByteArray("evdevtouch:") + DirectTouch::kDevice);
@@ -161,6 +163,9 @@ int main(int argc, char **argv)
         if (v.contains(OwnAndroidAuto::kClusterViewId))
             ownAndroidAuto.setClusterView(v.value(OwnAndroidAuto::kClusterViewId));
     });
+    // Cluster diagnostics (Developer settings): Normal, Map only, Test pattern; in P only (gear 439 is polled already)
+    ClusterDiag clusterDiag(clusterNav, ownAndroidAuto);
+    QObject::connect(&sensors, &SensorReader::values, &clusterDiag, &ClusterDiag::onValues);
     projection.addSource(&androidAuto);
 
     // Day/night for the projections (notes/projection-night-mode.md): nachmi-aa's SensorService sends night mode while
@@ -372,6 +377,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty("panelRate", &panelRate);
     engine.rootContext()->setContextProperty("ivi", &shell);  // the launch effect's own windows (main.qml)
     engine.rootContext()->setContextProperty("projection", &projection);
+    engine.rootContext()->setContextProperty("clusterDiag", &clusterDiag);
     engine.rootContext()->setContextProperty("devNetwork", &devNetwork);
     engine.rootContext()->setContextProperty("wheelKeys", &wheelKeys);
     if (mediaOn) {

@@ -105,9 +105,25 @@ ClusterNav::ClusterNav(bool send, int families, QObject *parent)
     log(QString("turns to the cluster: %1, families %2").arg(send ? "on" : "off (car writes)").arg(families));
 }
 
+void ClusterNav::setHeld(bool h)
+{
+    if (h == held)
+        return;
+    if (h && !sent.isEmpty()) {  // clear the cluster's widget once
+        const NavGuidance keep = now;
+        now = NavGuidance();
+        send(true);
+        now = keep;
+    }
+    held = h;
+    log(held ? "turns held (Cluster diagnostics)" : "turns sent again");
+    if (!held && now.active())
+        send(true);
+}
+
 void ClusterNav::send(bool all)
 {
-    if (!sendOn || !families)
+    if (!sendOn || !families || held)
         return;
     const QTime t = QTime::currentTime();
     const QList<NavMessage> messages = exporter.encode(now, t.hour() * 60 + t.minute());

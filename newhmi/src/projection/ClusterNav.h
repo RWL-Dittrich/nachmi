@@ -20,6 +20,10 @@ public:
     // send: whether the messages may go to the car; families: NavExport::families(NACHMI_CLUSTER_NAV)
     ClusterNav(bool send, int families, QObject *parent = nullptr);
     static int selfTest();  // NACHMI_SELFTEST: 0 if ok
+    // Cluster diagnostics (ClusterDiag): held, nothing goes to the cluster, after the "no guidance" values once if
+    // anything was sent (so its widget clears); released, the guidance goes out again at once
+    void setHeld(bool held);
+    bool sending() const { return sendOn && families; }  // false: the car writes leave 91 out, or no families
 
 private:
     void read();
@@ -28,6 +32,7 @@ private:
     QByteArray last;
     NavGuidance now;
     bool sendOn;
+    bool held = false;
     int families;
     NavExport exporter;
     QHash<QString, QByteArray> sent;  // per message: the bytes last sent

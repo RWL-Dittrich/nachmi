@@ -36,6 +36,9 @@ public:
     // cluster (tools-src/nachmi-aa/src/ClusterPipe.h): sent on a change and again when a session starts.
     void setClusterView(int view);
     enum { kClusterViewId = 774 };
+    // What goes on the cluster (ClusterDiag): 0 the phone's map, 1 nachmi-aa's test pattern, 2 nothing; sent on a
+    // change and again when a session starts (a restarted nachmi-aa starts at 0)
+    void setClusterPicture(int picture);
 
     // nachmi-aa's media file -> NowPlaying (pure; self-checked at start)
     static NowPlaying parseMedia(const QByteArray &text, const QString &artPath);
@@ -52,4 +55,5 @@ private:
     QTimer carOff;  // pending "quit" (setCarOn)
     QByteArray lastMedia;
     int clusterView = -1;
+    int clusterPicture = 0;
 };

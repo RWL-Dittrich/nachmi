@@ -6,7 +6,9 @@
 // The child starts with the cluster channel's video (init) and ends when the pipe closes (stop, or our end).
 // Messages on the pipe: a type byte, then 4 bytes little-endian: 'F' + length + the frame's bytes, 'V' + the view
 // (signal 774 as our HMI reads it: 0 none, 1 full map, 2 pop-up, 3 window; key "cluster-view <n>"), 'G' + 0: the main
-// picture's decoder has its frame buffers, the cluster's may open (the VPU's contiguous memory holds both only so).
+// picture's decoder has its frame buffers, the cluster's may open (the VPU's contiguous memory holds both only so);
+// 'P' + the picture (Cluster diagnostics in our HMI, key "cluster-picture <n>": 0 the phone's map, 1 a test pattern,
+// 2 nothing).
 #pragma once
 #include "ClusterVideo.h"
 #include <f1x/openauto/autoapp/Projection/IVideoOutput.hpp>
@@ -34,6 +36,9 @@ public:
 
     // The cluster's view, from our HMI; kept for the next child and sent to the running one
     static void setView(int view);
+    // What the cluster shows (0 map, 1 test pattern, 2 nothing), from our HMI; kept for the next child, sent to the
+    // running one. Every nachmi-aa start is 0.
+    static void setPicture(int picture);
     // The main picture's decoder has (true) or gave back (false) its frame buffers
     static void mainReady(bool ready);
 

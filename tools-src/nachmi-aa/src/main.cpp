@@ -11,7 +11,8 @@
 //                               quit (car off: end the session, then idle), resume (car on: wait for a phone again),
 //                               size <width> (1632, 1344 or 1920: the picture's width from the next session; ends a
 //                               running session with another width), cluster-view <n> (the cluster's view, signal 774:
-//                               0 none, 1 full map, 2 pop-up, 3 window; ClusterPipe.h)
+//                               0 none, 1 full map, 2 pop-up, 3 window; ClusterPipe.h), cluster-picture <n> (what goes on
+//                               the cluster: 0 the phone's map, 1 a test pattern, 2 nothing; our HMI's Cluster diagnostics)
 //              NACHMI_AA_MEDIA  file for what the phone plays, read by our HMI (default /tmp/nachmi-aa-media; MediaStatus.h)
 //              NACHMI_AA_BTADDR the car's Bluetooth address sent to the phone (default: /sys/class/net/conti_pan/address)
 //              NACHMI_AA_CLUSTER what the instrument cluster gets from the phone: "on" (default) = the turns (NavStatus.h)
@@ -940,6 +941,7 @@ static void readKeys(std::string path, std::shared_ptr<App> app)
         else if (line == "resume") app->resume();
         else if (line.compare(0, 5, "size ") == 0) app->setWidth(std::atoi(line.c_str() + 5));
         else if (line.compare(0, 13, "cluster-view ") == 0) ClusterPipe::setView(std::atoi(line.c_str() + 13));
+        else if (line.compare(0, 16, "cluster-picture ") == 0) ClusterPipe::setPicture(std::atoi(line.c_str() + 16));
         else OPENAUTO_LOG(info) << "[nachmi-aa] keys: unknown '" << line << "'";
         line.clear();
     }

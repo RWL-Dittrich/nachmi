@@ -58,6 +58,9 @@ public:
     VideoDisplay(const ClusterLayout &layout, int fps);
     // The cluster's view (signal 774: 0 none, 1 full map, 2 pop-up, 3 window); taken on the drawing thread
     void setClusterView(int view) { clusterView_ = view; }
+    // What goes on the cluster (Cluster diagnostics in our HMI, ClusterPipe's 'P'): 0 the phone's map, 1 a test
+    // pattern (grey, a grid) in its place, 2 nothing (the surface hidden as for view 0); taken on the drawing thread
+    void setClusterPicture(int picture) { clusterPicture_ = picture; }
     // The cluster's decoder may open: the main picture has its frame buffers (ClusterPipe's 'G')
     void go()
     {
@@ -91,6 +94,7 @@ private:
     bool cluster_ = false;
     ClusterLayout layout_;
     std::atomic<int> clusterView_{ 1 };  // full map until the cluster says otherwise
+    std::atomic<int> clusterPicture_{ 0 };  // the phone's map until our HMI says otherwise
     Pointer capture_;
     TouchSink touch_;
     std::thread thread_;

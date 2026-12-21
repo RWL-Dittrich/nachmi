@@ -16,6 +16,7 @@ static std::mutex gCurrentMutex;
 static ClusterPipe *gCurrent = nullptr;  // the session's, while its child runs
 static std::atomic<int> gView{ 1 };      // full map until our HMI says otherwise
 static std::atomic<bool> gMainReady{ false };
+static std::atomic<int> gPicture{ 0 };   // the phone's map until our HMI says otherwise
 
 sink::VideoFrameRateType ClusterPipe::getVideoFPS() const { return sink::VIDEO_FPS_30; }
 sink::VideoCodecResolutionType ClusterPipe::getVideoResolution() const { return sink::VIDEO_800x480; }
@@ -35,6 +36,17 @@ void ClusterPipe::setView(int view)
     OPENAUTO_LOG(info) << "[nachmi-aa] cluster view " << view << (gCurrent ? "" : " (kept for the next session)");
     if (gCurrent)
         gCurrent->send(message('V', nullptr, uint32_t(view)));
+}
+
+void ClusterPipe::setPicture(int picture)
+{
+    if (picture < 0 || picture > 2)
+        return;
+    gPicture = picture;
+    std::lock_guard<std::mutex> lock(gCurrentMutex);
+    OPENAUTO_LOG(info) << "[nachmi-aa] cluster picture " << picture << (gCurrent ? "" : " (kept for the next session)");
+    if (gCurrent)
+        gCurrent->send(message('P', nullptr, uint32_t(picture)));
 }
 
 void ClusterPipe::mainReady(bool ready)
@@ -86,6 +98,7 @@ bool ClusterPipe::startChild()
     stopping_ = false;
     queue_.clear();
     queue_.push_back(message('V', nullptr, uint32_t(gView.load())));
+    queue_.push_back(message('P', nullptr, uint32_t(gPicture.load())));
     thread_ = std::thread(&ClusterPipe::writer, this, fds[1]);
     return true;
 }
@@ -212,6 +225,10 @@ int runCluster()
         if (head[0] == 'G') {
             OPENAUTO_LOG(info) << "[cluster] the main picture's decoder is up: ours may open";
             display.go();
+            continue;
+        }
+        if (head[0] == 'P') {
+            display.setClusterPicture(int(n));
             continue;
         }
         if (head[0] == 'V') {

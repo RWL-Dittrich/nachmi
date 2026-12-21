@@ -63,6 +63,19 @@ int NavExport::bargraph(int m, int start)
     return step <= 0 ? 0 : qMin(8, m / step);
 }
 
+// The vendor's exit slot (mapToSegmentId): 16 slots of 22.5°, slot 0 the entry at 6 o'clock, counting
+// counter-clockwise seen from above (4 = right, 8 = straight on, 12 = left). The phone's angle is the way round
+// from the entry (car 2026-12-21, counter-clockwise ring: exit 1 at 90°, exit 2 at 180° straight on); clockwise
+// rings (AA 32, 33, driving on the left) mirror it. 0: not a roundabout or no angle (then no slot, as the vendor
+// without side roads). Slot 15 has no SEG_ANGLE (the vendor drops it too).
+int NavExport::roundaboutSlot(int maneuver, int angle)
+{
+    if (maneuver < 30 || maneuver > 35 || angle <= 0)
+        return 0;
+    const int k = qBound(1, int((angle % 360) / 22.5 + 0.5), 15);
+    return maneuver == 32 || maneuver == 33 ? 16 - k : k;
+}
+
 // Android Auto's NavigationManeuver.NavigationType onto the vendor's pictogram numbers: straight 0, keep / exit left 1,
 // right 2, U-turn left 3, right 4, roundabout 5 (0x169 only: the detailed frames draw it from spokes), turn left 6,
 // right 7, destination 24; nothing 63 on 0x169.
@@ -101,19 +114,26 @@ QList<NavMessage> NavExport::encode(const NavGuidance &g, int minutesOfDay)
 {
     const bool on = g.active();
     const bool shown = on && (g.maneuver > 0 || g.distance >= 0);
+    // The detailed frames (zoom, rosace, nav2) only near the maneuver, as the vendor shows them only once the
+    // instruction "appeared" (its advice range); further away only 0x169's small arrow. Car 2026-12-21: code 30
+    // (3.7 km) read "10 km" on the cluster, which the vendor never sends there.
+    const bool detailed = shown && g.distance >= 0 && g.distance <= kDetailFrom;
     // a new step: another maneuver or road, or the distance went up (the phone moved on to the next one)
-    if (on && (g.maneuver != stepManeuver || g.road != stepRoad || (g.distance > lastDistance + 50 && lastDistance >= 0))) {
+    const bool newStep = g.maneuver != stepManeuver || g.road != stepRoad || (g.distance > lastDistance + 50 && lastDistance >= 0);
+    if (on && newStep) {
         stepManeuver = g.maneuver;
         stepRoad = g.road;
-        stepStart = g.distance;
     }
+    if (detailed && (newStep || !wasDetailed))  // the bargraph counts down from where the detailed frames began
+        stepStart = g.distance;
+    wasDetailed = detailed;
     if (!on)
         stepManeuver = -1;
     lastDistance = g.distance;
 
     const int precons = shown ? instructionDistance(g.distance) : 0x1fff;
-    const int cons = shown ? qMin(31, instructionDistance(g.distance)) : 0x1a;  // 0x1a: the vendor's start value
-    const int bars = shown ? bargraph(g.distance, stepStart) : 0;
+    const int cons = detailed ? qMin(31, instructionDistance(g.distance)) : 0x1a;  // 0x1a: the vendor's start value
+    const int bars = detailed ? bargraph(g.distance, stepStart) : 0;
     const bool arrival = on && (g.destMeters >= 0 || g.etaSeconds >= 0);
     int hour = 31, minute = 63;
     if (on && g.etaSeconds >= 0) {
@@ -121,22 +141,21 @@ QList<NavMessage> NavExport::encode(const NavGuidance &g, int minutesOfDay)
         hour = at / 60;  // shortcut: 24 h; the vendor sends hour % 12 in 12 h mode (the car's setting is not read here)
         minute = at % 60;
     }
-    // shortcut (guess): one spoke for the exit, from the phone's exit angle, 15 spokes of 24°, value 2 = "road to
-    // take"; what the cluster draws for the spokes is to be seen in the car (notes/cluster-navexport.md §3.6)
-    int spoke = 0;
-    if (shown && g.maneuver >= 30 && g.maneuver <= 35 && g.angle > 0)
-        spoke = qBound(1, (g.angle + 12) / 24, 15);
+    // a roundabout as the vendor draws it (notes/cluster-navexport.md §3.6): the exit's slot, the ring mask, and on
+    // nav2 the stretch of ring driven
+    const int slot = detailed ? roundaboutSlot(g.maneuver, g.angle) : 0;
+    const bool clockwise = g.maneuver == 32 || g.maneuver == 33;
     const QByteArray road = street(on ? g.road : QString(), 72);
 
     // the arrow, distance, bargraph and spokes block shared by zoom, rosace and nav2 (from FIN_CONSIGNE on)
     auto detail = [&](int id, QList<QPair<int, QByteArray> > &out) {
-        out << qMakePair(id++, b1(shown ? 1 : 0)) << qMakePair(id++, b1(cons));
+        out << qMakePair(id++, b1(detailed ? 1 : 0)) << qMakePair(id++, b1(cons));
         for (int i = 1; i <= 8; i++)  // SEG_DEC_1..8: the last `bars` lit
             out << qMakePair(id++, b1(i > 8 - bars ? 1 : 0));
-        for (int i = 1; i <= 15; i++)
-            out << qMakePair(id++, b1(i == spoke ? 2 : 0));
-        out << qMakePair(id++, b1(0));  // SEG_MQ_RP
-        out << qMakePair(id++, b1(shown ? arrow(g.maneuver, true) : 0));
+        for (int i = 1; i <= 15; i++)  // SEG_ANGLE_i carries slot i - 1 (slot 0, the entry, is never set)
+            out << qMakePair(id++, b1(slot && i == slot + 1 ? 2 : 0));
+        out << qMakePair(id++, b1(slot ? 1 : 0));  // SEG_MQ_RP: 1 = roundabout, 0 = junction
+        out << qMakePair(id++, b1(detailed ? arrow(g.maneuver, true) : 0));
         return id;
     };
 
@@ -171,8 +190,8 @@ QList<NavMessage> NavExport::encode(const NavGuidance &g, int minutesOfDay)
         // shortcut: lanes left at the vendor's start value 1 (what the cluster draws for each value is not known)
         for (int i = 0; i < 8; i++)
             z.signalList << qMakePair(id++, b1(1));
-        for (int i = 0; i < 16; i++)  // SEG_RP_0..15
-            z.signalList << qMakePair(id++, b1(0));
+        for (int i = 0; i < 16; i++)  // SEG_RP_0..15: the ring from the entry to the exit, the way round driven
+            z.signalList << qMakePair(id++, b1(slot && (clockwise ? i >= slot : i <= slot) ? 1 : 0));
         z.signalList << qMakePair(id, road);
         NavMessage n{ "nav2 street 0x0A9/2", {} };
         n.signalList << qMakePair(1014, b1(2)) << qMakePair(1015, b1(1)) << qMakePair(1016, road);
@@ -198,6 +217,9 @@ int NavExport::selfTest()
          && arrow(36, false) == 0 && arrow(11, false) == 3;
     ok = ok && street("abc", 72) == QByteArray("abc", 4) && street(QString(80, 'x'), 72).size() == 72
          && street(QString::fromUtf8("\xc3\xa9\xc3\xa9"), 4) == QByteArray("\xc3\xa9\0", 3);
+    ok = ok && roundaboutSlot(35, 90) == 4 && roundaboutSlot(35, 180) == 8 && roundaboutSlot(34, 270) == 12
+         && roundaboutSlot(33, 90) == 12 && roundaboutSlot(35, 0) == 0 && roundaboutSlot(7, 90) == 0
+         && roundaboutSlot(35, 350) == 15 && roundaboutSlot(35, 5) == 1;
     ok = ok && families("") == kAll && families("infonav, zoom") == (kInfoNav | kZoom) && families("x") == 0;
 
     // a turn left in 150 m, arriving in 10 min at 12:00 (made-up values)
@@ -235,6 +257,19 @@ int NavExport::selfTest()
     // bargraph: began at 450 m, 150 m now: 150 / 50 = 3 lit, SEG_DEC_6..8
     ok = ok && value(2, 962) == b1(1) && value(2, 963) == b1(11) && value(2, 968) == b1(0) && value(2, 969) == b1(1)
          && value(2, 971) == b1(1) && value(2, 988) == b1(6) && value(2, 989) == QByteArray("Example Road", 13);
+    // a roundabout, exit 2 straight on (180°) in 300 m: slot 8 = SEG_ANGLE_9 (zoom 962 + 2 + 8 + 8 = 980) value 2,
+    // SEG_MQ_RP (987) 1; nav2 SEG_RP_0..8 (1053..1061) 1, SEG_RP_9 0
+    g.maneuver = 35;
+    g.angle = 180;
+    g.distance = 300;
+    m = e.encode(g, 12 * 60);
+    ok = ok && value(2, 980) == b1(2) && value(2, 979) == b1(0) && value(2, 987) == b1(1) && value(2, 988) == b1(0)
+         && value(0, 93) == b1(5) && value(4, 1053) == b1(1) && value(4, 1061) == b1(1) && value(4, 1062) == b1(0);
+    // far from the maneuver (3.7 km): no detailed frames, 0x169 keeps its arrow and distance
+    g.distance = 3700;
+    m = e.encode(g, 12 * 60);
+    ok = ok && value(2, 962) == b1(0) && value(2, 963) == b1(0x1a) && value(2, 987) == b1(0) && value(0, 93) == b1(5)
+         && value(0, 98) == b2(30);
     // guidance over: off, no arrow, no distances
     m = e.encode(NavGuidance(), 0);
     ok = ok && value(0, 91) == b1(0) && value(0, 93) == b1(63) && value(0, 98) == b2(0x1fff) && value(0, 99) == b1(31)
