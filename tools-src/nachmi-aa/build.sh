@@ -1,7 +1,7 @@
 #!/bin/sh
 # Cross-builds nachmi-aa for the unit into build/nachmi-aa. Needs openauto/cross built first (its README).
 set -e
-D=$(cd "$(dirname "$0")" && pwd)
+D=$(cd "$(dirname "$0")" && pwd -P)  # real path: CMakeLists finds aasdk/ and libimxvpuapi/ via ../../
 sh "$(cd "$(dirname "$0")" && pwd)/../../scripts/fetch-open-sysroot.sh" >/dev/null  # toolchain.cmake links against it
 cmake -S "$D" -B "$D/build-cmake" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$D/../../openauto/cross/toolchain.cmake" \
     -DCMAKE_BUILD_TYPE=Release >/dev/null

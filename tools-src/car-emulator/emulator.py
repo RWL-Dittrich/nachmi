@@ -92,8 +92,15 @@ CAR = None
 
 
 def _param(self, records):
-    """A vehicle-settings write: the read id follows the value (the car's BSI answer)."""
+    """A vehicle-settings write: the read id follows the value (the car's BSI answer). As on the car (2026-12-21), 54 = 1
+    makes it take the screen value of every setting: 0 for one never sent since the start."""
     with self.lock:
+        self.screen = getattr(self, "screen", {})
+        self.screen.update(records)
+        if self.screen.get(model.PARAM_FLAG) == b"\x01" and any(sid == model.PARAM_FLAG for sid, _ in records):
+            for sid, read in model.VEHICLE_WRITES.items():
+                if sid not in model.APART and read in self.state:
+                    self.state[read] = self.screen.get(sid, b"\x00")
         for sid, data in records:
             if sid in model.VEHICLE_WRITES and len(data) == 1:
                 self.state[model.VEHICLE_WRITES[sid]] = data
@@ -172,6 +179,11 @@ class SensorServer(dbus.service.Object):
 
     @dbus.service.method(SERVER_IFACE, in_signature="a(iiay)", out_signature="")
     def setSignals(self, records):
+        # the cluster's navigation widget (newhmi NavExport, ADR-0022): logged whole, one message per call
+        if records and (91 <= int(records[0][0]) <= 100 or 302 <= int(records[0][0]) <= 328
+                        or 934 <= int(records[0][0]) <= 1069):
+            print("NAVEXPORT " + " ".join("%d=%s" % (int(r[0]), bytes(r[2]).hex()) for r in records), flush=True)
+            return
         if any(int(r[0]) in model.VEHICLE_WRITES or int(r[0]) in model.CHARGE_WRITES or int(r[0]) in (model.PARAM_FLAG, model.TYRE_RESET) or int(r[0]) in model.DRIVER_DISPLAY_WRITES for r in records):
             return CAR.param([(int(r[0]), bytes(r[2])) for r in records])
         for sid, status, data in records:

@@ -17,8 +17,15 @@
 //              NACHMI_AA_WIDTH  the picture's width at start (1632, 1344 or 1920; default 1632)
 //              NACHMI_AA_PLACE  "1" = place the surface ourselves (beside the column, on top), for tests with an
 //                               HMI that does not know NACHMI_AA yet
+//
+// The cluster's picture (ClusterVideo.h) is the same decoding, drawn on the instrument cluster instead: the vendor
+// window manager's "NAV" client (libWindowManagerLib.so, as the vendor GenKit) gets an EGL surface on /dev/fb2 and
+// says which of the cluster's views shows a map (notes/cluster-display.md). It runs in a process of its own
+// (`nachmi-aa cluster`, ClusterPipe.h).
 #pragma once
+#include "ClusterVideo.h"
 #include <f1x/openauto/autoapp/Projection/IVideoOutput.hpp>
+#include <atomic>
 #include <f1x/openauto/autoapp/Projection/InputEvent.hpp>
 #include <condition_variable>
 #include <deque>
@@ -37,8 +44,32 @@ public:
 
     using TouchSink = std::function<void(const f1x::openauto::autoapp::projection::TouchEvent &)>;
 
-    // capture: also gets every call (the H.264 file for tests), may be null; touch: gets the touches, from our thread
+    // What is shown: the surface (its name, size) and where in the decoded frame its top left lies (1:1)
+    struct View {
+        const char *surface = nullptr;
+        int width = 0, height = 0, x = 0, y = 0;
+    };
+
+    // The main picture. capture: also gets every call (the H.264 file for tests), may be null; touch: gets the
+    // touches, from our thread
     VideoDisplay(Pointer capture, TouchSink touch);
+    // The cluster's picture: an 800x480 stream at fps (30 or 60), in the window manager's surface on /dev/fb2, laid
+    // out by `layout`'s views; no touch
+    VideoDisplay(const ClusterLayout &layout, int fps);
+    // The cluster's view (signal 774: 0 none, 1 full map, 2 pop-up, 3 window); taken on the drawing thread
+    void setClusterView(int view) { clusterView_ = view; }
+    // What goes on the cluster (Cluster diagnostics in our HMI, ClusterPipe's 'P'): 0 the phone's map, 1 a test
+    // pattern (grey, a grid) in its place, 2 nothing (the surface hidden as for view 0); taken on the drawing thread
+    void setClusterPicture(int picture) { clusterPicture_ = picture; }
+    // The cluster's decoder may open: the main picture has its frame buffers (ClusterPipe's 'G')
+    void go()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            go_ = true;
+        }
+        wake_.notify_all();
+    }
     ~VideoDisplay() override;
 
     bool open() override { return true; }
@@ -56,7 +87,14 @@ public:
 
 private:
     void run();
+    View view() const;  // the fixed one, or the main picture's at its current width
 
+    View fixed_;
+    int fps_ = 60;
+    bool cluster_ = false;
+    ClusterLayout layout_;
+    std::atomic<int> clusterView_{ 1 };  // full map until the cluster says otherwise
+    std::atomic<int> clusterPicture_{ 0 };  // the phone's map until our HMI says otherwise
     Pointer capture_;
     TouchSink touch_;
     std::thread thread_;
@@ -64,4 +102,5 @@ private:
     std::condition_variable wake_;
     std::deque<std::vector<uint8_t>> queue_;
     bool stopping_ = false;
+    bool go_ = false;  // the cluster's: see go()
 };

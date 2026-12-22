@@ -32,6 +32,13 @@ public:
     void setWidth(int w) override { sendKey(QByteArray("size ").append(QByteArray::number(w)).constData()); }
     // A steering-wheel key for the phone (nachmi-aa reads them from a FIFO): next, previous, playpause, call.
     void sendKey(const char *word);
+    // The instrument cluster's view (signal 774: 0 no map, 1 full map, 2 pop-up, 3 window), for nachmi-aa's map on the
+    // cluster (tools-src/nachmi-aa/src/ClusterPipe.h): sent on a change and again when a session starts.
+    void setClusterView(int view);
+    enum { kClusterViewId = 774 };
+    // What goes on the cluster (ClusterDiag): 0 the phone's map, 1 nachmi-aa's test pattern, 2 nothing; sent on a
+    // change and again when a session starts (a restarted nachmi-aa starts at 0)
+    void setClusterPicture(int picture);
 
     // nachmi-aa's media file -> NowPlaying (pure; self-checked at start)
     static NowPlaying parseMedia(const QByteArray &text, const QString &artPath);
@@ -47,4 +54,6 @@ private:
     QTimer mediaPoll;
     QTimer carOff;  // pending "quit" (setCarOn)
     QByteArray lastMedia;
+    int clusterView = -1;
+    int clusterPicture = 0;
 };

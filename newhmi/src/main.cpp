@@ -41,6 +41,8 @@
 #include "settings/SystemStore.h"
 #include "projection/ProjectionScreen.h"
 #include "projection/OwnAndroidAuto.h"
+#include "projection/ClusterDiag.h"
+#include "projection/ClusterNav.h"
 #include "projection/VendorAndroidAuto.h"
 #include "projection/VendorBootConfig.h"
 #include "projection/VendorCarPlay.h"
@@ -77,7 +79,8 @@ int main(int argc, char **argv)
 {
     if (qEnvironmentVariableIsSet("NACHMI_SELFTEST"))  // test/climate-check.sh
         return climateSelfTest() | radio::radioSelfTest() | cameraFillSelfTest() | bootConfigSelfTest()
-               | LogDump::selfTest() | DriverDisplay::selfTest() | PanelRate::selfTest();
+               | LogDump::selfTest() | DriverDisplay::selfTest() | PanelRate::selfTest() | ClusterNav::selfTest()
+               | ClusterDiag::selfTest();
     bool directTouch = DirectTouch::wanted();
     if (directTouch)
         qputenv("QT_QPA_GENERIC_PLUGINS", QByteArray("evdevtouch:") + DirectTouch::kDevice);
@@ -101,14 +104,19 @@ int main(int argc, char **argv)
     QQmlPropertyMap carData;
     SensorReader sensors(&carData);
     // Car writes (ADR-0020): NACHMI_WRITES lists the ids, "all" or "none"; unset or empty: the ids the owner's car
-    // has used since 2026-12-16, plus 120 (automatic high beam, 2026-12-20) (not in the headless logger, which never writes). CarOrders and VehicleSettings
-    // each still accept only the ids they know.
+    // has used since 2026-12-16, plus 120 (automatic high beam, 2026-12-20), 165 (privacy, 2026-12-22) and 91 (the phone's turns to the cluster,
+    // ADR-0022; it stands for all of NavExport's ids) (not in the headless logger, which never writes). CarOrders and
+    // VehicleSettings each still accept only the ids they know.
     QByteArray writes = qgetenv("NACHMI_WRITES");
     if (writes.isEmpty() && !qEnvironmentVariableIsSet("NACHMI_HEADLESS"))
-        writes = "120,253,254,257,258,259,260,261,262,265,266,270,278,279,280,54,69,62,61,66,64,65,67,68,60,63,53,87,163,162,86,72,78,168,167,82,80,49,50,52,215,216,70,71,74,75,85,77,218,219,220,130,128";
+        writes = "91,120,253,254,257,258,259,260,261,262,265,266,270,278,279,280,54,69,62,61,66,64,65,67,68,60,63,53,87,163,162,86,72,78,168,167,82,80,49,50,52,215,216,70,71,74,75,85,77,218,219,220,130,128,165";
     else if (writes == "none")
         writes.clear();
     CarOrders orders(sensors, writes);
+    // the phone's turns to the cluster's navigation widget (ADR-0022): when the writes name 91 (guidance on; in the
+    // default list) or are "all"; NACHMI_CLUSTER_NAV picks the message families
+    ClusterNav clusterNav(writes == "all" || writes.split(',').contains("91"),
+                          NavExport::families(qgetenv("NACHMI_CLUSTER_NAV")));
     VehicleSettings vehicle(sensors, writes);  // Car settings, and the units in System settings
     sensors.addSlowIds(vehicle.ids());  // settings: once a second, and at once after a write
     ReverseCamera camera;  // the reverse camera's page (main.qml) over parkaid's picture
@@ -149,6 +157,15 @@ int main(int argc, char **argv)
     VendorAndroidAuto androidAuto(projection, aapAudio);
     projection.addSource(&carPlay);
     projection.addSource(&ownAndroidAuto);
+    // the cluster's view, for the phone's map on it (only nachmi-aa uses it)
+    sensors.addIds({ OwnAndroidAuto::kClusterViewId });
+    QObject::connect(&sensors, &SensorReader::values, [&ownAndroidAuto](const QHash<int, int> &v) {
+        if (v.contains(OwnAndroidAuto::kClusterViewId))
+            ownAndroidAuto.setClusterView(v.value(OwnAndroidAuto::kClusterViewId));
+    });
+    // Cluster diagnostics (Developer settings): Normal, Map only, Test pattern; in P only (gear 439 is polled already)
+    ClusterDiag clusterDiag(clusterNav, ownAndroidAuto);
+    QObject::connect(&sensors, &SensorReader::values, &clusterDiag, &ClusterDiag::onValues);
     projection.addSource(&androidAuto);
 
     // Day/night for the projections (notes/projection-night-mode.md): nachmi-aa's SensorService sends night mode while
@@ -360,6 +377,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty("panelRate", &panelRate);
     engine.rootContext()->setContextProperty("ivi", &shell);  // the launch effect's own windows (main.qml)
     engine.rootContext()->setContextProperty("projection", &projection);
+    engine.rootContext()->setContextProperty("clusterDiag", &clusterDiag);
     engine.rootContext()->setContextProperty("devNetwork", &devNetwork);
     engine.rootContext()->setContextProperty("wheelKeys", &wheelKeys);
     if (mediaOn) {
