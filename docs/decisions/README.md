@@ -27,3 +27,4 @@ Never edit an accepted decision's substance; write a new ADR and mark the old on
 | [0020](0020-car-writes-on-by-default.md) | Allow the owner's car writes by default in the build; `none` turns them off | Accepted | backend |
 | [0021](0021-camera-library-in-parkaid.md) | Improve the rear camera picture with our own library preloaded into parkaid, only while our HMI runs | Accepted | infra |
 | [0022](0022-android-auto-on-the-cluster.md) | Show the phone's navigation (map and turns) on the instrument cluster from nachmi-aa, without the vendor navigation | Proposed | backend |
+| [0023](0023-send-all-settings-with-each-write.md) | Send the car's own values of all settings with each settings write | Accepted | backend |

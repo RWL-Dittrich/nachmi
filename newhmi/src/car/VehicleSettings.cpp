@@ -76,8 +76,12 @@ static const Setting kSettings[] = {
     { "distance", "Units", "Units", "Distance", "", 49, 573, 571, Choice, "km|miles", 0, 1, true, "" },
     { "consumption", "Units", "Units", "Consumption", "", 50, 574, 571, Choice, "kWh/100 km|km/kWh", 0, 1, true, "" },
     { "temperature", "Units", "Units", "Temperature", "", 52, 0, 571, Choice, "°C|°F", 0, 1, true, "" },
+    // System settings > Privacy (design: SettingsPrivacy): what the telematics box may share; at 0 it refuses remote
+    // commands. The vendor's PrivacyModeValue; 555 / 668 from libHMIMasterLib CSensorFwkProxy::onNewSensorSignals.
+    { "privacy", "Privacy", "Privacy", "The car shares", "", 165, 668, 555, Choice, "Nothing|Data only|Data and location", 0, 2, true, "" },
 };
 static const int kParam = 54;           // DISPO_PARAM_ECRAN, sent with each write
+static const int kUnshown[][2] = { { 164, 667 }, { 166, 669 } }; // {write, read} the vendor sends with 54 too; no control here
 static const int kMenu[] = { 517, 578 }; // the menu is usable when both are 1
 static const int kSpeed = 368;          // VITV: emergency braking changes only below 6
 static const int kNoRead = 1000;        // read id 0: the value we wrote is kept under kNoRead + write id
@@ -143,6 +147,8 @@ QList<int> VehicleSettings::ids() const
       << 660 << 661 << 662 << 663;  // wheels: front left, front right, rear left, rear right
     for (int id = kPersoFirst; id <= kPersoLast; ++id)
         l << id;
+    for (const auto &u : kUnshown)
+        l << u[1];
     for (const Setting &s : kSettings) {
         if (s.read && !l.contains(s.read))
             l << s.read;
@@ -235,6 +241,23 @@ void VehicleSettings::sendSignals(const QList<QPair<int, int> > &records, const 
     });
 }
 
+QList<QPair<int, int> > VehicleSettings::others(int except) const
+{
+    QList<QPair<int, int> > l;
+    for (const Setting &s : kSettings) {
+        if (!s.with54 || !s.read || s.write == except || !qstrcmp(s.category, "Units"))  // units: the vendor sends them apart
+            continue;
+        // a tap the car has not answered yet counts, else a quick second tap would undo it
+        const int v = pendingValue.contains(s.key) ? carByte(s, pendingValue.value(s.key)) : raw(s.read);
+        if (v >= 0)
+            l << qMakePair(s.write, v);
+    }
+    for (const auto &u : kUnshown)
+        if (raw(u[1]) >= 0)
+            l << qMakePair(u[0], raw(u[1]));
+    return l;
+}
+
 void VehicleSettings::write(const QString &key, int value)
 {
     const Setting *s = find(key);
@@ -246,6 +269,10 @@ void VehicleSettings::write(const QString &key, int value)
         log("emergency braking changes only below 6 km/h");
         return;
     }
+    if (s->with54 && raw(kMenu[1]) < 0) {  // without the others' values this would reset them
+        log(QString("%1=%2 not sent (the car's settings are not read yet)").arg(key).arg(value));
+        return;
+    }
     pendingValue[key] = value;  // shown greyed out until the car's read id follows
     ++rev;
     emit valuesChanged();
@@ -253,8 +280,11 @@ void VehicleSettings::write(const QString &key, int value)
     // a key: the press (the release follows when the press is through); a tap that asks for the state the car
     // already has still presses, as the vendor's key would: the car's answer decides
     records << VSignal{ s->write, 0, QByteArray(1, char(s->push ? 1 : carByte(*s, value))) };
-    if (s->with54)
+    if (s->with54) {
         records << VSignal{ kParam, 0, QByteArray(1, char(1)) };
+        for (const QPair<int, int> &o : others(s->write))
+            records << VSignal{ o.first, 0, QByteArray(1, char(o.second)) };
+    }
     QDBusMessage call = QDBusMessage::createMethodCall(QString(), "/com/contiautomotive/sensorserver",
                                                        "com.contiautomotive.sensor.ISensorServer", "setSignals");
     call << QVariant::fromValue(records);
@@ -310,7 +340,7 @@ void VehicleSettings::onRawValues(const QHash<int, QByteArray> &raw)
     }
 }
 
-// Sent on its own, never with other settings: the vendor's group write copies 602 into 77 and could repeat a reset.
+// 77 is sent only here, never by others(): the vendor's group write copies 602 into 77 and could repeat a reset.
 void VehicleSettings::resetTyres()
 {
     const bool push = raw(kTyreResetPresent) != 1;  // no settings item on this car: the vendor's push instead
@@ -338,6 +368,8 @@ void VehicleSettings::resetTyres()
     }
     QList<VSignal> records;
     records << VSignal{ kTyreReset, 0, QByteArray(1, char(1)) } << VSignal{ kParam, 0, QByteArray(1, char(1)) };
+    for (const QPair<int, int> &o : others(kTyreReset))
+        records << VSignal{ o.first, 0, QByteArray(1, char(o.second)) };
     QDBusMessage call = QDBusMessage::createMethodCall(QString(), "/com/contiautomotive/sensorserver",
                                                        "com.contiautomotive.sensor.ISensorServer", "setSignals");
     call << QVariant::fromValue(records);

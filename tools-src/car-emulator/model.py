@@ -84,12 +84,15 @@ VEHICLE_WRITES = {69: 594, 62: 586, 61: 585, 66: 591, 64: 589, 65: 590, 67: 592,
                   87: 611, 86: 610, 58: 582, 57: 581, 59: 583, 88: 612, 83: 609, 84: 606, 73: 598, 79: 605, 72: 597,
                   78: 603, 70: 595, 71: 596, 56: 580, 74: 599, 75: 600, 76: 601, 85: 607, 82: 608, 80: 604, 168: 671,
                   167: 670, 49: 573, 50: 574, 51: 575,  # 49-51: units (distance, consumption, volume); 52 (°C/°F) has no read id
+                  164: 667, 165: 668, 166: 669,  # ambient "bloc", privacy (0 nothing, 1 data, 2 data and location), smart device
                   163: 665, 162: 666}  # ambient pack: colour 0..7, animation 0..15
 # Delayed charging (libDriveHMILib setChargingTime): {216, [hi, lo]} start minutes -> 709, {215, [on]} -> 711.
 CHARGE_WRITES = {216: 709, 215: 711}
 PARAM_FLAG = 54
-# Under every preset: units/language from the BSI (571 available, 572 language, 573-575 units 0 = metric).
-DEFAULTS = {571: b"\x01", 572: b"\x01", 573: b"\x00", 574: b"\x00", 575: b"\x00",
+# Not taken over with 54 = 1: units (sent apart by the vendor), and the two sounds (sent without 54).
+APART = (49, 50, 51, 167, 168)
+# Under every preset: privacy present (555) and off (668 = 2); units/language from the BSI (571 available, 572 language, 573-575 units 0 = metric).
+DEFAULTS = {555: b"\x01", 668: b"\x02", 571: b"\x01", 572: b"\x01", 573: b"\x00", 574: b"\x00", 575: b"\x00",
             # ambient pack present (colour 538, animation 551), colour 1, no animation; delayed charging on at 23:30
             538: b"\x01", 551: b"\x01", 552: b"\x00", 665: b"\x01", 666: b"\x00", 667: b"\x00",
             709: (23 * 60 + 30).to_bytes(2, "big"), 711: b"\x01",

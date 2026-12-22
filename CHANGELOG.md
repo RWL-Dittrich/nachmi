@@ -1,5 +1,9 @@
 # Changes since the last release
 
+- Car settings: changing one setting no longer resets the others (lights, mirrors, collision alert, emergency braking
+  and more could go off after the first change since a start). Check your Car settings once after this update.
+- System settings, Privacy: choose what the car shares (data and location, data only, nothing). With "Nothing" the car
+  refuses remote commands from the phone; the reset above could switch it to that.
 - Instrument cluster: with Android Auto (nachmi's own), the phone's navigation map is shown on the instrument
   cluster, in the view the cluster picks (full map, pop-up or the window in the right dial), without the vendor
   navigation. The phone draws a map of its own for it. Not tried in the car yet (ADR-0022).

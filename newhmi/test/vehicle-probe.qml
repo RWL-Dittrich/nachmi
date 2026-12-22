@@ -10,6 +10,13 @@ Window {
     width: 10; height: 10
     property int step: 0
     property bool resetSent: false
+    // every setting the car takes over with 54 = 1, but the mirrors (610) this probe writes
+    function rest() {
+        var o = []
+        for (var i = 577; i <= 612; ++i) if (i !== 578 && i !== 602 && i !== 610) o.push(vehicle.raw(i))
+        return o.concat([vehicle.raw(665), vehicle.raw(668)]).join(",")
+    }
+    property string before
     function line(s) { console.log("probe: " + s) }
     Timer {
         interval: 700; repeat: true; running: true
@@ -18,10 +25,12 @@ Window {
             case 1: line("menu " + vehicle.raw(517) + vehicle.raw(578) + " mirrors " + vehicle.raw(610) + " present " + vehicle.raw(553)
                          + " can " + vehicle.canWrite("mirrors") + " " + vehicle.canWrite("keyless"))
                     // inverted (the car's 610 = 1 means no folding): switching folding off sends 86 = 1
+                    before = rest(); line("privacy " + vehicle.raw(668) + " collision " + vehicle.raw(599))
                     vehicle.write("mirrors", 0); line("pending right after the tap " + vehicle.pending("mirrors"))
                     if (vehicle.canWrite("smartBeam")) vehicle.write("smartBeam", 1)  // a key: pressed, then released
                     break
             case 2: line("mirrors now " + vehicle.raw(610) + " shown " + vehicle.raw(2610) + " pending " + vehicle.pending("mirrors"))
+                    line("other settings kept " + (rest() === before) + (rest() === before ? "" : " " + before + " -> " + rest()))
                     line("smartBeam now " + vehicle.raw(626) + " pending " + vehicle.pending("smartBeam"))
                     vehicle.write("keyless", 0); vehicle.write("mirrors", 5); break
             case 3: line("keyless still " + vehicle.raw(612))
