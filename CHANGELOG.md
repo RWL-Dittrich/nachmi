@@ -14,8 +14,9 @@
 - Instrument cluster: roundabouts are sent as the vendor navigation sends them (ring and exit), and the cluster's
   own turn display shows the arrow and distance only from 2 km before the turn (further away it showed a wrong
   distance).
-- Instrument cluster: the map's turn card no longer runs into the cruise control, and the car marker sits higher, out
-  of the dark bottom edge (margins left/right 240, top 20, bottom 100).
+- Instrument cluster: the map's turn card no longer runs into the cruise control, and the car marker and the
+  "Google Maps" logo under it sit low on the map without reaching the dark bottom edge (margins left/right 240, top
+  20, bottom 40).
 - Developer settings: Cluster diagnostics, a temporary mode for the instrument cluster's Android Auto map: the map, a
   grey test grid or nothing on the cluster, with the turns sent or held (Normal, Map only, Test pattern, Grid with
   turns, No picture), to find where the cluster's own white car arrow comes from. Only in P; back to Normal when the car leaves P and at every start.

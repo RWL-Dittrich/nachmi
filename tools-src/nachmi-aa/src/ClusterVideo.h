@@ -9,10 +9,11 @@
 //                  whole 800x480; the cluster's full view shows all of it, car 2026-12-20: with the upper 354 rows only
 //                  a black bar showed under the map; the head unit's coding default for that view is 800x480 too)
 //   inset_top, inset_bottom, inset_left, inset_right
-//                  where the app keeps its cards and car marker out of, inside the picture (default 20, 100, 240,
-//                  240, from a car photo 2026-12-21, not driven yet: at 0, 0, 162, 162 the turn card's right end ran
-//                  into the cluster's cruise control, the top vignette dimmed the card and the bottom one cut off the
-//                  car; the same left and right keeps the car marker centred)
+//                  where the app keeps its cards and car marker out of, inside the picture (default 20, 40, 240,
+//                  240, from car photos 2026-12-21: at 0, 0, 162, 162 the turn card's right end ran into the
+//                  cluster's cruise control, the top vignette dimmed the card and the bottom one cut off the car; at
+//                  bottom 100 the car and the "Google Maps" logo under it sat near the middle, with map to spare
+//                  below; the same left and right keeps the car marker centred)
 //   density        the size the app draws at (default 180; the apps lay out by width * 160 / density dp, so about
 //                  710 dp across the 800; at 130, about 985 dp, the map's text was too small on the cluster, car
 //                  2026-12-20; 200 a bit too big, car 2026-12-21)
@@ -30,7 +31,7 @@
 #include <string>
 
 struct ClusterLayout {
-    int heightMargin = 0, insetTop = 20, insetBottom = 100, insetLeft = 240, insetRight = 240, density = 180, theme = 2;
+    int heightMargin = 0, insetTop = 20, insetBottom = 40, insetLeft = 240, insetRight = 240, density = 180, theme = 2;
     // by the cluster's view (signal 774: 1 full map, 2 pop-up, 3 window); [0] = no picture
     int areaWidth[4] = { 0, 800, 432, 366 }, areaHeight[4] = { 0, 480, 354, 260 };
     struct Rect {
