@@ -18,7 +18,7 @@ DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM=offscreen NACH
     timeout 30 "$R/newhmi/build-host/nachmi-hmi" "$D/vehicle-probe.qml" >"$TMP/hmi.log" 2>&1 || true
 ok=1
 check() { grep -qF -- "$2" "$1" || { echo "missing in $(basename "$1"): $2"; ok=0; }; }
-for want in "vehicle: settings writable: mirrors" "probe: menu 11 mirrors 0 present 1 can true false" "probe: pending right after the tap 0" "probe: mirrors now 1 shown 0 pending -1" \
+for want in "vehicle: settings writable: mirrors" "probe: menu 11 mirrors 0 present 1 can true false" "probe: pending right after the tap 0" "probe: mirrors now 1 shown 0 pending -1" "probe: other settings kept true" \
             "vehicle: keyless=0 not sent" "vehicle: mirrors=5 not sent" "probe: keyless still 1" \
             "vehicle: settings writable: mirrors, tyre reset" "probe: tyres 117 wheels 16 16 2 16 writable true stopped false" \
             "vehicle: tyre reset not sent (writes 1, present 1, stopped 0, waiting 0)" "probe: reset state 1" \

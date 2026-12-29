@@ -5,7 +5,7 @@
 # usage: test/checks.sh [name...]   e.g. test/checks.sh media aa   (default: all but perf)
 D=$(cd "$(dirname "$0")" && pwd)
 OUT=$(mktemp -d)
-set -- ${*:-aa calls camera camera-fill camlib cardata climate dev energy ev framerate hfc media keys phone power projsize cp cpaudio cpconnect cpvideo settings sound touch vehicle volume}
+set -- ${*:-aa calls camera camera-fill camlib cardata climate clusternav dev energy ev framerate hfc media keys phone power projsize cp cpaudio cpconnect cpvideo settings sound touch vehicle volume}
 # own fake music library per emulator (the default /tmp/nachmi-emu-mms is shared)
 for c in "$@"; do NACHMI_MMS_DIR=$OUT/$c-mms sh "$D/$c-check.sh" >"$OUT/$c" 2>&1 & done
 wait

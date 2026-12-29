@@ -2,7 +2,7 @@
 # nachmi-install.cmd - installs our HMI as the boot-time HMI (early start, ADR-0017, bootstart/README.md phase 3).
 # Needs on the stick:  nachmi/hmi/ (scripts/stick-push.sh), optional nachmi/aa/nachmi-aa (+ ev-model.bin) and the
 #                      settings files nachmi.cmd reads (writes, touch, media, opaque, cp-1280, camera-place, camera-z,
-#                      camera-noshow, nofill, cam-off); nachmi-boot/ with gate.sh run.sh vendor-units.sh nachmi-gate.service
+#                      camera-noshow, nofill, cam-off, aa-cluster, aa-cluster-ui, cluster-nav); nachmi-boot/ with gate.sh run.sh vendor-units.sh nachmi-gate.service
 #                      nachmi.service dropin-vendor.conf dropin-aa.conf autostart (bootstart/stick-push.sh nachmi-install),
 #                      optional dropin-parkaid.conf + nachmi-cam.so (the camera library, ADR-0021)
 # On the unit:         /Data/mnt-wt/nachmi/current/ (the HMI, MD5SUMS), previous/ (the one before, for
@@ -68,7 +68,7 @@ mv "$N/new" "$N/current" || fail "new -> current failed"
 
 # 2. settings, scripts, count
 rm -rf "$N/conf"; mkdir -p "$N/conf"
-for f in writes touch media opaque cp-1280 camera-place camera-z camera-noshow nofill cam-off; do
+for f in writes touch media opaque cp-1280 camera-place camera-z camera-noshow nofill cam-off aa-cluster aa-cluster-ui cluster-nav; do
     [ -f "$H/$f" ] && cp "$H/$f" "$N/conf/$f" && echo "setting: $f $(head -c 80 "$N/conf/$f" | tr -d '\r\n')"
 done
 for f in gate.sh run.sh vendor-units.sh; do cp "$S/$f" "$N/boot/$f" || fail "copy of $f failed"; done

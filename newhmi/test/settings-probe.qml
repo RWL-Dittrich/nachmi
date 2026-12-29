@@ -1,7 +1,7 @@
 // System settings part of settings-check.sh: DateTimeSettings (`dateTime`), DisplaySettings (`display`) and
 // BluetoothSettings (`bluetooth`) against the emulator's fake CarInfo, DisplayManager and Bluetooth manager
 // (tools-src/car-emulator/syssettings.py); through VehicleSettings the units, the ambient colour and delayed charging
-// (NACHMI_WRITES=49,52,54,163,215,216).
+// (NACHMI_WRITES=49,52,54,163,165,215,216).
 import QtQuick 2.5
 import QtQuick.Window 2.2
 
@@ -43,7 +43,10 @@ Window {
             case 19: break
             case 20: line("ambient colour now " + vehicle.raw(665) + " charge start " + vehicle.chargeStart); vehicle.setCharging(false, 6 * 60 + 15); break
             case 21: break
-            case 22: line("charge delayed " + vehicle.chargeDelayed); Qt.quit()
+            case 22: line("charge delayed " + vehicle.chargeDelayed)
+                     var was = vehicle.raw(668); vehicle.write("privacy", 0); line("privacy " + was + " pending " + vehicle.pending("privacy")); break
+            case 23: break
+            case 24: line("privacy now " + vehicle.raw(668) + " ambient colour " + vehicle.raw(665)); Qt.quit()
             }
         }
     }

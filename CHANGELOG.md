@@ -1,13 +1,20 @@
 # Changes since the last release
 
-- Rear camera: a smoother picture. Our own small library in the vendor's camera program (parkaid) draws the camera
-  image smoothed instead of blocky, only while nachmi runs; if parkaid ever restarts, it switches itself off until
-  the next install, and a `cam-off` file in `nachmi/` on the stick turns it off (ADR-0021). Idea from
-  [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55 (its feature 08); no code from it is used.
-- Rear camera: the ground built up while reversing (the area round the car on the top views) is much sharper: kept at
-  full size, and turns no longer blur it more with every step.
-- Rear camera: the car and the built-up ground show again on the left view when it switches to the view from above
-  (it only worked on the right since the boot start).
-- Rear camera: the vendor's camera program draws its final picture at the size it is shown at (1680x810 instead of
-  1280x720 stretched), for crisper lines and edges. Same switch and safety as above.
-- Rear camera: the view choice (Auto, Rear, 180°, Zoom) stays after picking a view other than Auto.
+- New name: MIA (Modern Interface for Automotive), with a logo. The files, commands and install paths keep the name nachmi.
+- Car settings: changing one setting no longer resets the others (lights, mirrors, collision alert, emergency braking
+  and more could go off after the first change since a start). Check your Car settings once after this update.
+- System settings, Privacy: choose what the car shares (data and location, data only, nothing). With "Nothing" the car
+  refuses remote commands from the phone; the reset above could switch it to that.
+- Instrument cluster: with Android Auto (nachmi's own, `extras/aa`), the phone's navigation map is shown on the
+  instrument cluster, in the view the cluster picks (full map, pop-up or the window in the right dial), without the
+  vendor navigation. The phone draws a separate map for it. Known: the cluster draws its own white car arrow over the map.
+- Instrument cluster: the phone's turns also go to the cluster's own navigation display (arrow, distance, road, lanes,
+  arrival time, roundabouts with their exit). Arrow and distance show from 2 km before the turn.
+- When the unit is busy (the first minutes after start), the cluster's map gives way to the main Android Auto picture,
+  sound and connection.
+- Developer settings: Cluster diagnostics, to find out where that white arrow comes from: the map, a grey test grid or
+  nothing on the cluster, with the turns sent or held. Only in P; back to Normal when the car leaves P and at every start.
+- A file `aa-cluster` in `nachmi/` on the stick (or in the installed settings) turns the cluster map and turns off
+  (`off`) or keeps only the map (`map`) or the turns (`turns`); `aa-cluster-ui` changes the map's layout and text size.
+- Idea from [nac_unchained](https://github.com/Omelnyk55/nac_unchained) by Omelnyk55 (its feature 06); no code from
+  it is used.

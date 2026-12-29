@@ -11,6 +11,11 @@ grep -l 'platform wayland' "$R"/etc/systemd/system/*.service "$R"/lib/systemd/sy
     | xargs -n1 basename | sort -u | grep -vxF oip-pi-androidauto.service
 echo ovip-sys-hmi-uifwksurfacemanager.service
 echo ovip-sys-speech-app.service
+# And GenKit, the vendor navigation's map renderer for the instrument cluster (no Wayland client: it draws on /dev/fb2
+# through the vendor window manager as its "NAV" client). Without navapp it has nothing to show, and while it lives the
+# window manager refuses nachmi-aa as NAV, which draws the phone's map there (notes/cluster-display.md; idea of the
+# phone's map on the cluster: nac_unchained feature 06, author Omelnyk55).
+echo genkit.service
 # And five diagnostics that only pipe measurements into the DLT log (top, top for memory, an MQTT netstat loop,
 # gmem_info, df): nothing on the unit reads them; about 10 % of one core together (nac_unchained's bench, same firmware) (owner, 2026-12-16: debloat).
 printf '%s.service\n' top topmem conn-mqtt-healthy-monitor ovip-sys-gmem-info ovip-sys-diskfree-statistic

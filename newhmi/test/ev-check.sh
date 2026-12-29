@@ -10,7 +10,7 @@ R=$D/../..
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 [ -f ~/nachmi/work/ford-ev-model.bin ] && python3 -I "$R/scripts/make-ev-model.py" ~/nachmi/work/ford-ev-model.bin "$TMP/e208.bin"
-(cd "$(dirname "$0")/../../aasdk/protobuf" && protoc --python_out="$TMP" aap_protobuf/service/sensorsource/message/*.proto)
+(cd "$(cd "$(dirname "$0")" && pwd -P)/../../aasdk/protobuf" && protoc --python_out="$TMP" aap_protobuf/service/sensorsource/message/*.proto)
 python3 -I - "$TMP" ~/nachmi/work/ev-model.bin "$TMP/e208.bin" <<'EOF'
 import os, sys
 sys.path.insert(0, sys.argv[1])

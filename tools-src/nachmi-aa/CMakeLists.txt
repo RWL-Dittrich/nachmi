@@ -10,7 +10,7 @@ file(GLOB_RECURSE OPENAUTO_SOURCES ${CMAKE_CURRENT_LIST_DIR}/openauto/src/*.cpp)
 # libimxvpuapi (VPU decoding, our fork in libimxvpuapi/, a submodule) built in, decoder only, against the unit's libvpu
 # as vpu-abi/ declares it (our own declarations, not NXP's headers)
 set(V ${CMAKE_CURRENT_LIST_DIR}/../../libimxvpuapi)
-add_executable(nachmi-aa src/main.cpp src/VideoDisplay.cpp src/MediaStatus.cpp src/UsbHub.cpp ${OPENAUTO_SOURCES} ${V}/imxvpuapi/imxvpuapi.c
+add_executable(nachmi-aa src/main.cpp src/VideoDisplay.cpp src/MediaStatus.cpp src/NavStatus.cpp src/ClusterVideo.cpp src/ClusterPipe.cpp src/UsbHub.cpp ${OPENAUTO_SOURCES} ${V}/imxvpuapi/imxvpuapi.c
     ${V}/imxvpuapi/imxvpuapi_parse_jpeg.c ${V}/imxvpuapi/imxvpuapi_vpulib.c)
 target_compile_definitions(nachmi-aa PRIVATE IMXVPUAPI_NO_ENCODER)
 # compat first: our QRect and Configuration stand-ins

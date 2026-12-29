@@ -26,7 +26,8 @@ run() { NACHMI_FIRST_FRAME_S=4 NACHMI_STABLE_S=2 sh "$B/run.sh"; }
 
 # --- vendor-units.sh on the firmware's own unit files
 U=$(sh "$M/nachmi-boot/vendor-units.sh")
-check "vendor units: 36 (29 Wayland units without the Android Auto daemon, SurfaceManager, speech, 5 diagnostics)" '[ "$(echo "$U" | wc -l)" = 36 ]'
+check "vendor units: 37 (29 Wayland units without the Android Auto daemon, SurfaceManager, speech, 5 diagnostics, GenKit)" '[ "$(echo "$U" | wc -l)" = 37 ]'
+check "vendor units: GenKit in (it would hold the cluster's NAV place)" 'echo "$U" | grep -qxF genkit.service'
 check "vendor units: the five DLT diagnostics in" '[ "$(echo "$U" | grep -cE '"'"'^(top|topmem|conn-mqtt-healthy-monitor|ovip-sys-gmem-info|ovip-sys-diskfree-statistic)\.service$'"'"')" = 5 ]'
 check "vendor units: the speech service in" 'echo "$U" | grep -qxF ovip-sys-speech-app.service'
 check "vendor units: master, systemapp, SurfaceManager in" 'echo "$U" | grep -qxF ovip-sys-hmi-uifwkmasterprocess.service && echo "$U" | grep -qxF ovip-sys-hmi-systemapp.service && echo "$U" | grep -qxF ovip-sys-hmi-uifwksurfacemanager.service'
