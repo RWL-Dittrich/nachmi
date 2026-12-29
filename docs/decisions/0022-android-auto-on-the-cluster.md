@@ -1,6 +1,6 @@
 # ADR-0022: Show the phone's navigation on the instrument cluster from nachmi-aa, without the vendor navigation
 
-- **Status:** Proposed (built 2026-12-20, not tried in the car)
+- **Status:** Proposed (built 2026-12-20; in the car: map seen 2026-12-20, turns 2026-12-21)
 - **Date:** 2026-12-20
 - **Area:** backend
 - **Related:** ADR-0003 (navigation out of scope, navapp off under our HMI), ADR-0009 / ADR-0020 (car writes),
